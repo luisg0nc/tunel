@@ -381,3 +381,6 @@ The tests marked `gmsh` run the real gmsh and skip themselves where it does not 
 real solver and skip themselves where no usable install is found: one meshes a cube and holds it to `checkMesh`, one
 solves a 100 mm cube in free air and holds its drag coefficient between 0.85 and 1.25. Every other test runs with
 stand-ins, so the suite passes on a computer with no OpenFOAM.
+
+The checklist for a person with a real install, with the real solves of `test/real-solve.mjs` and the list of what is
+known only from ESI's source, is [docs/hand-checks.md](../docs/hand-checks.md).

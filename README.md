@@ -70,7 +70,8 @@ Without `-m`, the tests marked `gmsh` and `openfoam` run too, and each one skips
 or isn't found.
 
 No unit test runs a real solve. The toolkit's tests talk to a stand-in engine, `test/fake-engine.mjs`, which answers as
-the protocol in the engine's README says.
+the protocol in the engine's README says. What a person with a real OpenFOAM install checks by hand, with
+`test/real-solve.mjs`, is in [docs/hand-checks.md](docs/hand-checks.md).
 
 To try a change in MOLDA, pack it and add the archive as a file. Give it a higher version in `toolkit.json` than the
 one MOLDA has, or MOLDA won't switch to it. [Writing a toolkit](https://github.com/luisg0nc/molda/blob/main/docs/toolkits.md)
