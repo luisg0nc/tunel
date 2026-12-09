@@ -1,0 +1,9 @@
+# What pnpm installs, the build writes and `pnpm run pack` makes.
+node_modules/
+dist/
+*.tgz
+
+# The engine's environment, made by uv, and what Python and pytest leave behind.
+.venv/
+__pycache__/
+.pytest_cache/
