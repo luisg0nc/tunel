@@ -8,6 +8,7 @@ import type { TunelCtx } from './context'
 import { type Stand, standsApart } from './frames'
 import type { JobOpening } from './faces'
 import type { Forces, OpeningResult, Result, ThroughResult } from './protocol'
+import { capped } from './words'
 
 /** More records than the app keeps of an item, so that all of them are asked for. */
 export const ALL_RECORDS = 1000
@@ -115,7 +116,7 @@ export function solvedOf(record: BuildRecord | undefined): Solved | null {
   const { parts, frames, stand } = data ?? {}
   if (!data || !isResult(data.result) || !parts || !frames || !isStand(stand)) return null
   if (!Object.values(parts).every(isNumber) || !Object.values(frames).every(isFrame)) return null
-  return { result: data.result, parts, frames, stand, ...(isNumber(data.dropped) ? { dropped: data.dropped } : {}) }
+  return { result: capped(data.result), parts, frames, stand, ...(isNumber(data.dropped) ? { dropped: data.dropped } : {}) }
 }
 
 /** `result.json` of a build's folder, whole, the colours' ramp included; null when it is not there or is no result. */
@@ -123,7 +124,7 @@ export async function resultIn(out: string | null): Promise<Result | null> {
   if (out === null) return null
   try {
     const result: unknown = JSON.parse(await readFile(join(out, 'result.json'), 'utf8'))
-    return isResult(result) && Array.isArray((result as Result).ramp) ? (result as Result) : null
+    return isResult(result) && Array.isArray((result as Result).ramp) ? capped(result as Result) : null
   } catch {
     return null
   }
@@ -232,7 +233,7 @@ export function throughOf(record: BuildRecord | undefined): SolvedThrough | null
   if (data?.type !== THROUGH_ID || !isThroughResult(data.result) || !data.parts || !Array.isArray(data.places)) return null
   if (!Object.values(data.parts).every(isNumber)) return null
   const placed = data.places.every((one) => typeof one?.name === 'string' && (one.kind === 'inlet' || one.kind === 'outlet') && isNumber(one.area_mm2) && isVec3(one.centre) && (one.normal === null || isVec3(one.normal)))
-  return placed ? { type: THROUGH_ID, result: data.result, parts: data.parts, places: data.places } : null
+  return placed ? { type: THROUGH_ID, result: capped(data.result), parts: data.parts, places: data.places } : null
 }
 
 /**
@@ -249,7 +250,7 @@ export async function throughResultIn(out: string | null): Promise<ThroughResult
   if (out === null) return null
   try {
     const result: unknown = JSON.parse(await readFile(join(out, 'result.json'), 'utf8'))
-    return isThroughResult(result) && Array.isArray((result as ThroughResult).ramp) ? (result as ThroughResult) : null
+    return isThroughResult(result) && Array.isArray((result as ThroughResult).ramp) ? capped(result as ThroughResult) : null
   } catch {
     return null
   }

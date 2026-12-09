@@ -9,7 +9,7 @@ import { z, type ZodRawShape } from 'zod'
 import type { TunelCtx } from './context'
 import type { Forces, Result } from './protocol'
 import { outOfDate, outOfDateThrough, resultIn, type KeptThrough, type Solved, solvedOf, throughOf, throughResultIn } from './solved'
-import { figure, flowIn, settledWords, slowFlowWords, throughSettledWords } from './words'
+import { figure, flowIn, type MachSource, machWords, settledWords, slowFlowWords, throughSettledWords } from './words'
 
 /**
  * Three figures, never rounded down: what is over a limit must not read as equal to it. The 1e-9 keeps a number that is
@@ -51,10 +51,12 @@ async function answer(ctx: TunelCtx, item: ItemInfo, project: ProjectRef, build:
   const solved: Solved | null = solvedOf(record)
   if (!solved && throughOf(record)) return unchecked(`${item.id} is a study of air through a part: it has no drag, lift or coefficient to check.`)
   // The whole result when the folder has it: the record keeps fewer items of a large study.
-  const result: Pick<Result, 'forces' | 'settled' | 'drag_moved' | 'residuals' | 'mesh'> | null = (await resultIn(build.out)) ?? solved?.result ?? null
+  const result: (Pick<Result, 'forces' | 'settled' | 'drag_moved' | 'residuals' | 'mesh'> & MachSource) | null = (await resultIn(build.out)) ?? solved?.result ?? null
   if (!solved || !result) return unchecked(`What ${name} solved cannot be read.`)
   const behind = outOfDate(ctx, project, item.id, solved)
   if (behind !== null) return unchecked(`Out of date: ${behind}.`)
+  const mach = machWords(result)
+  if (mach !== null) return unchecked(mach)
   const trust = settledWords(result)
   if (result.settled === 'not settled' && trust !== null) return unchecked(trust)
   const forces = wanted === undefined ? result.forces.total : result.forces.items[wanted]
@@ -131,6 +133,8 @@ async function throughAnswer(ctx: TunelCtx, item: ItemInfo, project: ProjectRef,
   if (!result) return unchecked(`What ${item.id} #${build.number} solved cannot be read.`)
   const behind = outOfDateThrough(ctx, project, item.id)
   if (behind !== null) return unchecked(`Out of date: ${behind}.`)
+  const mach = machWords(result)
+  if (mach !== null) return unchecked(mach)
   if (result.settled === 'not settled') return unchecked(throughSettledWords(result) ?? 'It did not settle.')
   const said = of(result)
   if ('state' in said) return said

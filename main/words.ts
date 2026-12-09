@@ -52,7 +52,28 @@ export const liftWords = (lift_n: number): { word: 'lift' | 'downforce'; n: numb
 /** What the numbers of a result are held to say of how far to trust them. */
 export const FOR_COMPARING = 'Good for comparing, not for a final number.'
 
-type Trusted = Pick<Result, 'settled' | 'residuals' | 'drag_moved' | 'mesh'>
+/** The air's top speed of a result: a through result says it at its top level, an outside one of slice 2 in `air`. */
+export interface MachSource {
+  speed_max_ms?: number
+  air?: { speed_max_ms?: number }
+}
+
+/** About Mach 0.3 in air: past it the solve, which takes the air as incompressible, is no longer to be trusted. */
+export const MACH_LIMIT_MS = 102.9
+export const MACH_WORDS = 'Air past Mach 0.3 somewhere: solved as incompressible, do not trust the numbers.'
+
+/** What a solve whose air went past Mach 0.3 anywhere says of its numbers; null for one that stayed under, or that has no air to look at. */
+export function machWords(result: MachSource): string | null {
+  const top = result.speed_max_ms ?? result.air?.speed_max_ms
+  return typeof top === 'number' && top > MACH_LIMIT_MS ? MACH_WORDS : null
+}
+
+/** The result with a settled solve said to be nearly settled where the air went past Mach 0.3: no better is known of it. */
+export function capped<R extends MachSource & { settled: Settled }>(result: R): R {
+  return result.settled === 'settled' && machWords(result) !== null ? { ...result, settled: 'nearly' } : result
+}
+
+type Trusted = Pick<Result, 'settled' | 'residuals' | 'drag_moved' | 'mesh'> & MachSource
 type MeshTrusted = Pick<Result, 'residuals' | 'mesh'>
 
 const worstOf = (result: Pick<Result, 'residuals'>): number => Math.max(...Object.values(result.residuals))
@@ -76,7 +97,7 @@ export function meshWords({ mesh, residuals }: MeshTrusted): string {
 }
 
 /** All of how far to trust a result, in the order a person needs it. */
-export const trustWords = (result: Trusted): string[] => [settledWords(result), meshWords(result), ...(result.mesh.name === 'quick' ? [FOR_COMPARING] : [])].filter((one): one is string => one !== null)
+export const trustWords = (result: Trusted): string[] => [settledWords(result), machWords(result), meshWords(result), ...(result.mesh.name === 'quick' ? [FOR_COMPARING] : [])].filter((one): one is string => one !== null)
 
 /** "Settled: drag 5.2 N, downforce 88 N at 100 km/h (quick). Good for comparing, not for a final number." */
 export function verdictOf(result: Pick<Result, 'settled' | 'wind' | 'mesh'> & { forces: { total: Pick<Forces, 'drag_n' | 'lift_n'> } }): string {
@@ -117,8 +138,8 @@ export const backFlowWords = ({ openings }: Pick<ThroughResult, 'openings'>): st
   openings.filter((one) => one.back_share > BACK_SHARE).map((one) => `Air went the wrong way over ${figure(one.back_share * 100)} percent of ${one.kind} "${one.name}".`)
 
 /** All of how far to trust a through result, in the order a person needs it. */
-export const throughTrustWords = (result: Pick<ThroughResult, 'settled' | 'residuals' | 'drop_moved' | 'mesh' | 'reynolds' | 'openings'>): string[] =>
-  [throughSettledWords(result), slowFlowWords(result.reynolds), ...backFlowWords(result), meshWords(result), ...(result.mesh.name === 'quick' ? [FOR_COMPARING] : [])].filter((one): one is string => one !== null)
+export const throughTrustWords = (result: Pick<ThroughResult, 'settled' | 'residuals' | 'drop_moved' | 'mesh' | 'reynolds' | 'openings' | 'speed_max_ms'>): string[] =>
+  [throughSettledWords(result), machWords(result), slowFlowWords(result.reynolds), ...backFlowWords(result), meshWords(result), ...(result.mesh.name === 'quick' ? [FOR_COMPARING] : [])].filter((one): one is string => one !== null)
 
 /** "in (inlet): 0.6 l/s at 6 m/s, static 37.9 Pa, total 60 Pa, 50 percent of what leaves, air back over 2 percent of it": one opening. */
 export function openingWords(one: OpeningResult, split: Record<string, number>): string {

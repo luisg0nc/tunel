@@ -8,7 +8,7 @@ import { pointInProject } from '../frames'
 import { buildsOf, outOfDate, outOfDateThrough, solvedOf, studiesOf, throughOf } from '../solved'
 import type { Forces } from '../protocol'
 import type { SolvedThrough } from '../solved'
-import { aheadWords, figure, flowIn, groundWords, kmh, liftWords, meshWords, openingWords, SETTLED, SIDE_WORDS, signed, throughTrustWords, wallWords, wayWords } from '../words'
+import { aheadWords, figure, flowIn, machWords, groundWords, kmh, liftWords, meshWords, openingWords, SETTLED, SIDE_WORDS, signed, throughTrustWords, wallWords, wayWords } from '../words'
 
 const input = { study: z.string().max(40).describe('The id of the study.') }
 
@@ -68,6 +68,7 @@ async function result(ctx: TunelCtx, project: ProjectRef, id: string): Promise<T
     `${id} #${good.number} solved ${built}.`,
     old === null ? 'It is of the project as it is.' : `It is out of date: ${old}. Ask the person before building it again, unless it is a quick study.`,
     `${SETTLED[r.settled]}: the residuals ended at ${Object.entries(r.residuals).map(([k, v]) => `${k} ${figure(v)}`).join(', ')}, and the drag moved ${figure(r.drag_moved * 100)} percent over the last fifth of the ${r.iterations} iterations.`,
+    ...(machWords(r) === null ? [] : [machWords(r)!]),
     `Wind ${figure(r.wind.speed_ms)} m/s (${figure(kmh(r.wind.speed_ms))} km/h). The thing travels along ${aheadWords(solved.stand)}, and the air moves along ${wayWords(solved.stand.air)}, in the project's frame. Ground: ${groundWords(r.ground, solved.stand)}.`,
     `Reference: ${figure(r.reference.area_mm2)} mm2 of frontal area (${r.reference.measured ? 'measured' : 'given'}), ${figure(r.reference.length_mm)} mm long.`,
     `Forces: drag is along the air, lift along up, and side is ${SIDE_WORDS}. Where a force acts is in the project's frame.`,

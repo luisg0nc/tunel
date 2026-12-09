@@ -22,7 +22,7 @@ import { GRACE_S, jobOf, runSeconds, throughJobOf } from './job'
 import { hasAir, type Result, type ThroughResult } from './protocol'
 import { moveWatch, REBUILD_NOTE } from './window'
 import { FLOW_FILE, FLOW_MAX_BYTES, type Flow, type ThroughFlow, itemsNamed, readFlow, template, throughTemplate } from './study'
-import { backFlowWords, meshWords, settledWords, slowFlowWords, throughSettledWords, throughVerdictOf, verdictOf } from './words'
+import { backFlowWords, capped, machWords, meshWords, settledWords, slowFlowWords, throughSettledWords, throughVerdictOf, verdictOf } from './words'
 
 /** How long torno has to make a part's STEP. */
 export const TORNO_MS = 120_000
@@ -124,7 +124,12 @@ async function alternatesOf(result: Pick<Result, 'ramp'> & Partial<Pick<Result, 
 /** How far to trust it, as notes to the build: the numbers behind the first word of the verdict. */
 function trustOf(result: Result): BuildProblem[] {
   const settled = settledWords(result)
-  return [...(settled === null ? [] : [{ code: 'settled', severity: 'warning' as const, message: settled }]), { code: 'trust', severity: 'info' as const, message: meshWords(result) }]
+  const mach = machWords(result)
+  return [
+    ...(settled === null ? [] : [{ code: 'settled', severity: 'warning' as const, message: settled }]),
+    ...(mach === null ? [] : [{ code: 'mach', severity: 'warning' as const, message: mach }]),
+    { code: 'trust', severity: 'info' as const, message: meshWords(result) }
+  ]
 }
 
 // ---- The build. ----
@@ -185,7 +190,7 @@ async function build(ctx: TunelCtx, item: ItemInfo, context: BuildContext): Prom
     await writeFile(job, `${JSON.stringify(jobOf(flow, frames, steps, threads, run_s, work_dir))}\n`)
     const solved: Result = await ctx.engine.solve(job, out, ({ line, fraction }) => progress(line, fraction), signal)
     stop()
-    return await answerOf(solved, { out, parts: builds, frames, stand: standOf(flow), problems })
+    return await answerOf(capped(solved), { out, parts: builds, frames, stand: standOf(flow), problems })
   } catch (e) {
     // The engine's own cancel is the same as ours: it is no problem to tell a person of.
     return ended(e, signal, step)
@@ -244,7 +249,7 @@ async function throughBuild(ctx: TunelCtx, item: ItemInfo, context: BuildContext
     const solved = await ctx.engine.solve<ThroughResult>(job, out, ({ line, fraction }) => progress(line, fraction), signal)
     stop()
     if (solved.type !== 'through') throw new Error("The engine answered an outside result to a job of air through a part: it and tunel do not agree on the protocol.")
-    return await throughAnswer(solved, out, { [id]: read.number }, where.openings.map(placeOf), problems)
+    return await throughAnswer(capped(solved), out, { [id]: read.number }, where.openings.map(placeOf), problems)
   } catch (e) {
     return ended(e, signal, step)
   }
@@ -264,6 +269,7 @@ function throughTrustOf(result: ThroughResult): BuildProblem[] {
   const warn = (code: string, message: string): BuildProblem => ({ code, severity: 'warning', message })
   return [
     ...(settled === null ? [] : [warn('settled', settled)]),
+    ...[machWords(result)].flatMap((one) => (one === null ? [] : [warn('mach', one)])),
     ...[slowFlowWords(result.reynolds)].flatMap((one) => (one === null ? [] : [warn('slow-flow', one)])),
     ...backFlowWords(result).map((one) => warn('back-flow', one)),
     { code: 'trust', severity: 'info', message: meshWords(result) }

@@ -22,7 +22,7 @@
 //   FAKE_TUNEL_VERSIONS=no-gmsh|no-solver|foundation|old|no-mpi   what `versions` finds
 //   FAKE_TUNEL_SLICE=1         a result of slice 1: none of the air's files and none of its keys in `result.json`
 //   FAKE_TUNEL_FRICTION_MAX=<pa>   what `friction.max_pa` says (3.2 by default)
-//   FAKE_TUNEL_SPEED_MAX=<m/s>     what `air.speed_max_ms` says (1.5 x the wind by default)
+//   FAKE_TUNEL_SPEED_MAX=<m/s>     what `air.speed_max_ms` says (1.5 x the wind by default), and a through result's `speed_max_ms`
 //   FAKE_TUNEL_NOFILE=<name>   a file of `out` that is left out though the result says it is there (`friction.glb`, ...)
 //   FAKE_TUNEL_SETTLED=settled|nearly|not settled   how a solve says it settled (settled by default)
 //   FAKE_TUNEL_REYNOLDS=<n>    a through result's Reynolds number (the inlet speed over 0.3 m per 1.5e-5, 20000 at 6 m/s, by default)
@@ -168,7 +168,7 @@ function throughResultOf(job) {
     drop_pa: round(weighted('inlet') - weighted('outlet')),
     split: Object.fromEntries(made.filter((one) => one.kind === 'outlet').map((one) => [one.name, round(one.flow_m3s / outFlow)])),
     pressure: { min_pa: -12, max_pa: round(top) },
-    speed_max_ms: round(fastest * 1.9),
+    speed_max_ms: env.FAKE_TUNEL_SPEED_MAX ? Number(env.FAKE_TUNEL_SPEED_MAX) : round(fastest * 1.9),
     reynolds: env.FAKE_TUNEL_REYNOLDS ? Number(env.FAKE_TUNEL_REYNOLDS) : Math.round((fastest * 0.3) / job.air.viscosity),
     ramp: RAMP,
     seconds: { surface: 1, mesh: 1, solve: 1 },
