@@ -84,6 +84,7 @@ function fakeHost(api: unknown = { api: 1 }) {
   const handled: string[] = []
   const contributed: unknown[] = []
   const kinds: string[] = []
+  const checks: string[] = []
   const logged: string[] = []
   const sync = vi.fn(async (_spec: { project: string }, say: (line: string) => void) => say('Resolved'))
   const uv = vi.fn(async () => ({ found: true, version: '0.9.1' }))
@@ -102,6 +103,7 @@ function fakeHost(api: unknown = { api: 1 }) {
     },
     items: { registerKind: (kind: { kind: string }) => void kinds.push(kind.kind) },
     ui: { handle: (op: string) => void handled.push(op), send: vi.fn() },
+    brief: { registerCheck: (check: { id: string }) => void checks.push(check.id) },
     tools: { register: (tool: { name: string }) => void tools.push(tool.name) },
     session: { contribute: (part: unknown) => void contributed.push(part) },
     readiness: {
@@ -132,7 +134,7 @@ function fakeHost(api: unknown = { api: 1 }) {
       throw new Error(`the fake host has no \`${key}\`: add it to fakeHost, as the SDK's MainHost has it`)
     }
   }) as unknown as MainHost
-  return { host, logged, actions, optional, specs, sync, uv, environment, tools, handled, contributed, kinds, check: () => check() }
+  return { host, logged, actions, optional, specs, sync, uv, environment, tools, handled, contributed, kinds, checks, check: () => check() }
 }
 
 /** Lets the work `activate` starts in the background end. */
@@ -147,9 +149,10 @@ describe('activate', () => {
   })
 
   it("registers the flow kind, the tools, the prompt's lines and what the window asks", () => {
-    const { host, kinds, tools, handled, contributed } = fakeHost()
+    const { host, kinds, tools, handled, contributed, checks } = fakeHost()
     activate(host)
     expect(kinds).toEqual(['flow'])
+    expect(checks).toEqual(['drag-under', 'downforce-at-least', 'lift-at-least', 'cd-under'])
     expect(tools).toEqual(['result', 'studies', 'rebuild'])
     expect(handled.sort()).toEqual(['probe', 'rebuild', 'skinBox', 'study'])
     expect(contributed).toHaveLength(1)

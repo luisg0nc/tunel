@@ -3,6 +3,7 @@
 
 import type { MainHost } from '@molda/sdk'
 import { clearCases } from './cases'
+import { registerChecks } from './checks'
 import type { TunelCtx } from './context'
 import { engineOf, standInOf } from './engine'
 import { registerKind } from './kind'
@@ -38,7 +39,7 @@ export function activate(host: MainHost): void {
   const stand = standInOf()
   const ctx: TunelCtx = { host, torno, engine: engineOf(host, stand), lines: [] }
   // The prompt's last: it joins the lines the others add.
-  const areas = [registerKind, registerTools, registerPrompt]
+  const areas = [registerKind, registerTools, registerChecks, registerPrompt]
   for (const register of areas) register(ctx)
   registerWindow(ctx)
   registerProbe(ctx)
