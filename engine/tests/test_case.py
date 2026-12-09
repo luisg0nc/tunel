@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from conftest import a_job
-from foam_dict import Bad, parse, vector
+from case_dict import Bad, parse, vector
 from shapes import a_surface
 from test_flavour import ESI, an_install
 from tunel_kernel import case, flavour, surface

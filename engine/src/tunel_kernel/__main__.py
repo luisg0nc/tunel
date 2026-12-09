@@ -1,18 +1,224 @@
 """The run protocol: ``python -m tunel_kernel <op> [args]``, one process for each op. The README says it."""
 
+import json
+import re
+import shutil
 import sys
+import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
-from . import ENGINE, PROTOCOL, VERSION, events
-from .events import EngineError, emit, failed
-from .job import Job, read
+import numpy as np
+
+from . import ENGINE, PROTOCOL, VERSION, case, events, flavour, glb, logs, read, results, run, surface
+from .events import STAGES, EngineError, emit, failed
+from .job import Job
+from .job import read as read_job
 
 USAGE = "usage: python -m tunel_kernel ping | versions | solve --job <file> --out <dir>"
+#: The most a gmsh run may take to make one item's surface.
+SURFACE_S = 300
+#: Lines of `run.log` kept once the solve is over: the end of each program's output is what tells.
+LOG_LINES = 2000
+#: A stage line is sent at most this often, but for a new stage.
+EVERY_S = 0.5
+NO_SOLVER = (
+    "No install of OpenFOAM was found. Install OpenFOAM v2606 (openfoam.com/download), or say where it is with TUNEL_OPENFOAM."
+)
+#: A line of checkMesh's that says the mesh cannot be solved on.
+_BROKEN = re.compile(r"^\s*\*\*\*.*negative", re.IGNORECASE)
+
+
+def versions() -> dict[str, Any]:
+    found = flavour.find(None)
+    return {
+        "ok": True,
+        "engine": ENGINE,
+        "version": VERSION,
+        "protocol": PROTOCOL,
+        "gmsh": surface.gmsh_version(),
+        "solver": found.told() if found else {"found": False},
+    }
+
+
+class _Teller:
+    """Sends the stage lines, no more often than `EVERY_S` but for a new stage."""
+
+    def __init__(self) -> None:
+        self.last = ("", 0.0)
+
+    def __call__(self, said: tuple[str, str, float] | None, *, now: bool = False) -> None:
+        if said is None:
+            return
+        stage, line, fraction = said
+        at = time.monotonic()
+        if now or stage != self.last[0] or at - self.last[1] >= EVERY_S:
+            events.stage(stage, line, fraction)
+            self.last = (stage, at)
+
+
+def _keep_the_end(log: Path) -> None:
+    if log.is_file():
+        lines = log.read_text(errors="replace").splitlines()[-LOG_LINES:]
+        log.write_text("".join(f"{line}\n" for line in lines))
+
+
+def _skin_files(folder: Path, name: str) -> list[Path]:
+    """The VTK files of one sampled surface at the newest time written: one with all fields, or one to a field."""
+    times = [path for path in folder.iterdir() if path.is_dir()] if folder.is_dir() else []
+    for time_folder in sorted(times, key=lambda p: float(p.name) if re.fullmatch(r"[-+.\deE]+", p.name) else -1, reverse=True):
+        found = [p for p in time_folder.glob("*.vtk") if p.stem == name or p.stem.endswith(f"_{name}")]
+        if found:
+            return found
+    return []
+
+
+def _skin(work: Path, item_id: str, name: str, speed: float) -> tuple[glb.Skin, tuple[float, float]]:
+    """The item's skin with the pressure coefficient at each point, and the least and most coefficient as the solver
+    wrote them, before they are spread to the points."""
+    files = _skin_files(work / "postProcessing" / "skin", name)
+    if not files:
+        raise EngineError("crash", f"The solver wrote no pressure on the skin of {item_id}.", "read")
+    points, triangles, fields = None, None, {}
+    for path in files:
+        points, triangles, more = read.vtk_surface(path)
+        fields.update(more)
+    if "p" not in fields or points is None or not len(triangles):
+        raise EngineError("crash", f"The solver wrote no pressure on the skin of {item_id}.", "read")
+    # The solver's pressure is over density and 0 far away, so this is the pressure coefficient.
+    written = fields["p"] / (0.5 * speed**2)
+    cp = glb.at_points(points, triangles, written) if len(written) == len(triangles) and len(triangles) != len(points) else written
+    return glb.Skin(item_id, points * 1000, triangles, cp), (float(written.min()), float(written.max()))
 
 
 def solve(job: Job, out: Path) -> dict[str, Any]:
-    raise NotImplementedError("the solve is not built yet")
+    """Meshes, solves and draws one job into `out`. The case, which is large, goes when it ends."""
+    started = time.monotonic()
+    seconds: dict[str, float] = {}
+
+    def left() -> float:
+        remaining = job.run_s - (time.monotonic() - started)
+        if remaining <= 0:
+            raise run.TimedOut("the solve", job.run_s)
+        return remaining
+
+    # Asked before anything is made: a computer with no solver is not made to wait for one.
+    solver = flavour.find(job.solver_dir)
+    if solver is None:
+        raise EngineError("no_solver", NO_SOLVER, "surface")
+    if not solver.usable:
+        raise EngineError("no_solver", solver.why or "The install found cannot be run.", "surface")
+
+    log = out / "run.log"
+    log.write_text("")
+    work = out / "case"
+    shutil.rmtree(work, ignore_errors=True)
+    tell = _Teller()
+    try:
+        tell(("surface", "Making the surface of each item", 0.0), now=True)
+        surfaces = surface.of(job, work / "surfaces", log, min(SURFACE_S, left()))
+        surface.hold(surfaces, up=job.up, ground_mm=None if job.ground is None else job.ground.offset_mm)
+        measured = job.reference.area_mm2 is None
+        area = job.reference.area_mm2 if not measured else surface.frontal_area(surfaces, job.wind.direction)
+        if job.reference.length_mm is not None:
+            length = job.reference.length_mm
+        else:
+            along = np.concatenate([s.points for s in surfaces]) @ np.asarray(job.wind.direction)
+            length = float(along.max() - along.min()) * 1000
+        made = case.write(job, surfaces, solver, work / "case")
+        seconds["surface"] = time.monotonic() - started
+
+        progress = logs.Progress(cap=made.cap, direction=job.wind.direction)
+        watch = results.Watch(made.cap, [])
+        stopping = False
+        mesh_started = time.monotonic()
+        for step in made.steps:
+            if step.stage == "start" and "mesh" not in seconds:
+                seconds["mesh"] = time.monotonic() - mesh_started
+                case.place_fields(made)
+            if step.stage == "solve":
+                solve_started = time.monotonic()
+            tell(progress.step(step.stage, step.name), now=True)
+            tail: deque[str] = deque(maxlen=200)
+            iteration = 0
+
+            def on_line(line: str, step=step, tail=tail) -> None:
+                nonlocal stopping, iteration
+                tail.append(line)
+                if logs.diverged(line):
+                    raise EngineError("diverged", logs.failure([line], progress.iteration)[1], step.stage)
+                residuals = dict(progress.residuals)
+                drag = progress.drag
+                tell(progress.feed(line))
+                if step.stage == "solve" and progress.iteration != iteration:
+                    # A new iteration began: the one before it is whole.
+                    if iteration and not stopping and watch.done(iteration, residuals, drag):
+                        stopping = True
+                        case.stop_now(made, job)
+                    iteration = progress.iteration
+
+            try:
+                code = run.program(step.argv, cwd=made.folder, env=solver.env, log=log, timeout_s=left(), on_line=on_line)
+            except run.TimedOut:
+                raise EngineError("timeout", f"The solve did not finish in {job.run_s / 60:.0f} minutes.", step.stage) from None
+            if code != 0:
+                told = logs.failure(list(tail), progress.iteration or None)
+                if told is None:
+                    code_word = "mesh" if step.stage == "mesh" else "crash"
+                    told = (code_word, f"{step.name} stopped with status {code}: {logs.last_words(tail) or 'it said nothing'}")
+                raise EngineError(told[0], told[1], step.stage)
+            if step.name == "checkMesh":
+                broken = next((line.strip() for line in tail if _BROKEN.match(line)), None)
+                if broken or progress.cells == 0:
+                    raise EngineError("mesh", f"The mesh failed its check: {broken or 'it has no cells'}", "mesh")
+        seconds["solve"] = time.monotonic() - solve_started
+
+        tell(("read", "Reading the results", STAGES["solve"]), now=True)
+        post = made.folder / "postProcessing"
+        try:
+            whole = read.forces(post / "forces_all")
+            each = [read.forces(post / f"forces_{i}") for i in range(len(surfaces))]
+        except (OSError, ValueError) as error:
+            raise EngineError("crash", f"The solver's forces cannot be read: {error}", "read") from None
+        drag_axis = np.asarray(job.wind.direction)
+        word, moved = results.settled(progress.residuals, whole["force"] @ drag_axis)
+        drawn = [_skin(made.folder, s.id, name, job.wind.speed_ms) for s, name in zip(surfaces, made.names)]
+        skins = [skin for skin, _ in drawn]
+        cp_low = min(low for _, (low, _) in drawn)
+        cp_high = max(high for _, (_, high) in drawn)
+
+        def entry(found: dict[str, np.ndarray], near: np.ndarray) -> dict[str, Any]:
+            force, moment = results.mean_of_last(found["force"]), results.mean_of_last(found["moment"])
+            return results.force_entry(job, force, moment, made.centre, near, area)
+
+        middles = [(s.box[0] + s.box[1]) / 2 for s in surfaces]
+        everything = (np.min([s.box[0] for s in surfaces], axis=0) + np.max([s.box[1] for s in surfaces], axis=0)) / 2
+        result = results.of(
+            job,
+            word=word,
+            drag_moved=moved,
+            residuals=progress.residuals,
+            iterations=progress.iteration or int(whole["iterations"][-1]),
+            cells=progress.cells or 0,
+            layers_share=progress.layers_share(),
+            yplus=read.yplus(post / "yPlus", re.compile(r"part_.*")),
+            ground_mm=made.ground_mm,
+            reference=(area, length, measured),
+            total=entry(whole, everything),
+            items={s.id: entry(found, middle) for s, found, middle in zip(surfaces, each, middles)},
+            cp=(cp_low, cp_high),
+            seconds=seconds,
+            versions={"solver": solver.version, "gmsh": surface.gmsh_version()},
+        )
+        glb.write(skins, cp_low, 1.0, results.RAMP, out)
+        (out / "result.json").write_text(json.dumps(result, allow_nan=False))
+        tell(("read", "Done", 1.0), now=True)
+        return result
+    finally:
+        # Before anything else: what the solver made is gigabytes.
+        shutil.rmtree(work, ignore_errors=True)
+        _keep_the_end(log)
 
 
 def _solve_op(args: list[str]) -> int:
@@ -21,13 +227,16 @@ def _solve_op(args: list[str]) -> int:
         failed("job", USAGE, "surface")
         return 1
     try:
-        job = read(Path(options["--job"]))
+        job = read_job(Path(options["--job"]))
         out = Path(options["--out"]).resolve()
         out.mkdir(parents=True, exist_ok=True)
         emit({"ok": True, "result": solve(job, out)})
         return 0
     except EngineError as error:
         failed(error.code, error.message, error.at)
+    except run.Cancelled:
+        failed("crash", "The solve was cancelled.", events.current)
+        return 143
     except Exception as error:  # A fault of the engine's own still ends in a line the toolkit can read.
         print(repr(error), file=sys.stderr)
         failed("crash", f"tunel's engine failed: {error!r}", events.current)
@@ -39,7 +248,11 @@ def main(argv: list[str] | None = None) -> int:
     op, rest = (args[0], args[1:]) if args else (None, [])
     if op == "ping" and not rest:
         emit({"ok": True, "engine": ENGINE, "version": VERSION, "protocol": PROTOCOL})
+    elif op == "versions" and not rest:
+        emit(versions())
     elif op == "solve":
+        if argv is None:  # A run of its own, which the host ends with SIGTERM.
+            run.cancel_on_term()
         return _solve_op(rest)
     else:
         failed("job", USAGE, "surface")

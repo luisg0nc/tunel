@@ -1,0 +1,261 @@
+"""`solve` whole, with the programs replaced by a stand-in that writes what a run would: the log's lines, the forces,
+the skin's VTK and y+."""
+
+import json
+import math
+import os
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from conftest import IDENTITY, a_job
+from case_dict import parse
+from result_schema import check
+from shapes import a_surface
+from test_flavour import ESI, an_install
+from test_logs import solving
+from tunel_kernel import __main__ as engine
+from tunel_kernel import flavour, glb, run, surface
+from tunel_kernel.events import EngineError
+from tunel_kernel.job import read
+
+DRAG = 0.5 * 1.225 * 27.8**2 * 0.01 * 1.05
+
+
+class StandIn:
+    """The programs of a run. `diverge_at` makes the solver's residuals run away there."""
+
+    def __init__(self, diverge_at=None, fail=None):
+        self.diverge_at = diverge_at
+        self.fail = fail
+        self.ran: list[str] = []
+
+    def __call__(self, argv, *, cwd, env, log, timeout_s, on_line=lambda _: None):
+        name = next(word for word in argv if word[0].isalpha() and word not in ("mpirun",) and not word.startswith("-") and not word.isdigit())
+        self.ran.append(name)
+        assert env["FOAM_API"] == "2606"
+        if self.fail == name:
+            for line in ["--> FOAM FATAL ERROR: (openfoam-2606)", "Cannot find patchField entry for inlet", "", "FOAM exiting"]:
+                on_line(line)
+            return 1
+        if name == "snappyHexMesh":
+            for line in ["Refinement phase", "Morphing phase", "Shrinking and layer addition phase",
+                         "patch      faces        layers        overall thickness",
+                         "                          target   mesh     [m]       [%]",
+                         "-----      -----    -----    ----     ---       ---",
+                         "part_body  3000     1        0.8      0.002     80", ""]:
+                on_line(line)
+        elif name == "checkMesh":
+            on_line("    cells:            512340")
+            on_line("Mesh OK.")
+        elif name == "simpleFoam":
+            self.solve(Path(cwd), on_line)
+        return 0
+
+    def solve(self, case, on_line):
+        control = parse((case / "system" / "controlDict").read_text())
+        cap = int(control["endTime"])
+        functions = control["functions"]
+        forces = [name for name, f in functions.items() if f["type"] == "forces"]
+        rows = []
+        for iteration in range(1, cap + 1):
+            settle = min(iteration / 80, 1)
+            drag = DRAG * (1 + 0.3 * (1 - settle) * math.cos(iteration))
+            residual = 1e-2 * (1 - settle) + 5e-5
+            lines = solving(iteration, ux=residual, p=residual, drag=drag)
+            if iteration == self.diverge_at:
+                lines.insert(2, "smoothSolver:  Solving for Ux, Initial residual = nan, Final residual = nan, No Iterations 1000")
+            for line in lines:
+                on_line(line.replace("0.03", f"{residual:g}").replace("0.02", f"{residual:g}").replace("0.004", f"{residual:g}").replace("0.005", f"{residual:g}"))
+            rows.append((iteration, drag))
+            if parse((case / "system" / "controlDict").read_text())["stopAt"] == "writeNow":
+                break
+        last = rows[-1][0]
+        for name in forces:
+            share = 1 if name == "forces_all" else 1 / (len(forces) - 1)
+            folder = case / "postProcessing" / name / "0"
+            folder.mkdir(parents=True)
+            # The columns in an order of their own: they are found by name.
+            head = "# Force\n# CofR : (0 0 0)\n#\n# Time\tviscous_x\tviscous_y\tviscous_z\ttotal_z\ttotal_x\ttotal_y\tpressure_x\tpressure_y\tpressure_z\n"
+            (folder / "force.dat").write_text(head + "".join(f"{i}\t-0.1\t0\t0\t0\t{-d * share:g}\t0\t{-d * share + 0.1:g}\t0\t0\n" for i, d in rows))
+            (folder / "moment.dat").write_text("# Moment\n# Time\ttotal_x\ttotal_y\ttotal_z\n" + "".join(f"{i}\t0\t{0.05 * d * share:g}\t0\n" for i, d in rows))
+        (case / "postProcessing" / "yPlus" / "0").mkdir(parents=True)
+        (case / "postProcessing" / "yPlus" / "0" / "yPlus.dat").write_text(
+            "# y+ ()\n# Time\tpatch\tmin\tmax\taverage\n" + "".join(f"{last}\t{s}\t4\t190\t48\n" for s in functions["skin"]["surfaces"])
+        )
+        skin = case / "postProcessing" / "skin" / str(last)
+        skin.mkdir(parents=True)
+        for i, name in enumerate(functions["skin"]["surfaces"]):
+            made = a_surface(name, at=(300 * i, 0, 0))
+            faces = made.triangles
+            centres = made.points[faces].mean(axis=1)
+            # The face the air meets (x = 0.1 m and beyond, the air coming from +x) stops it: Cp 1. The rest is in suction.
+            cp = np.where(np.isclose(centres[:, 0] - 0.3 * i, 0.1), 1.0, -0.6)
+            p = cp * 0.5 * 27.8**2
+            text = ["# vtk DataFile Version 2.0", "skin", "ASCII", "DATASET POLYDATA", f"POINTS {len(made.points)} float"]
+            text += [" ".join(f"{v:g}" for v in point) for point in made.points]
+            text += [f"POLYGONS {len(faces)} {4 * len(faces)}"] + [f"3 {a} {b} {c}" for a, b, c in faces]
+            text += [f"CELL_DATA {len(faces)}", "FIELD attributes 2", f"p 1 {len(faces)} float"] + [f"{v:g}" for v in p]
+            text += [f"wallShearStress 3 {len(faces)} float"] + ["0.5 0 0"] * len(faces)
+            (skin / f"{name}.vtk").write_text("\n".join(text) + "\n")
+
+
+@pytest.fixture
+def solver_dir(tmp_path):
+    return str(an_install(tmp_path / "solver", exports=ESI))
+
+
+@pytest.fixture
+def stand_in(monkeypatch):
+    def made(**options):
+        standing = StandIn(**options)
+        monkeypatch.setattr(run, "program", standing)
+        return standing
+
+    return made
+
+
+@pytest.fixture
+def cubes(monkeypatch):
+    def place(job, work, log, limit_s):
+        return tuple(a_surface(item.id, at=(300 * i, 0, 0)) for i, item in enumerate(job.items))
+
+    monkeypatch.setattr(surface, "of", place)
+
+
+def a_solve(tmp_path, write_job, solver_dir, **changes):
+    job = read(write_job(a_job(solver_dir=solver_dir, **changes)))
+    out = tmp_path / "out"
+    out.mkdir()
+    return job, out
+
+
+def test_a_solve_ends_with_its_result_and_no_case(tmp_path, write_job, solver_dir, stand_in, cubes, capsys):
+    ran = stand_in()
+    job, out = a_solve(tmp_path, write_job, solver_dir)
+    result = engine.solve(job, out)
+    check(result, ["body"])
+    assert sorted(p.name for p in out.iterdir()) == ["flow.glb", "flow.refs.json", "result.json", "run.log"]
+    assert json.loads((out / "result.json").read_text()) == result
+    assert ran.ran == ["blockMesh", "surfaceFeatureExtract", "decomposePar", "snappyHexMesh", "checkMesh", "potentialFoam", "simpleFoam"]
+
+    assert result["settled"] == "settled"
+    # It stopped once it had been settled for 50 iterations, not at its cap.
+    assert 100 <= result["iterations"] < 200
+    total = result["forces"]["total"]
+    assert total["drag_n"] == pytest.approx(DRAG, rel=1e-3) and total["lift_n"] == pytest.approx(0, abs=1e-6)
+    assert total["cd"] == pytest.approx(1.05, rel=0.02)
+    assert result["reference"] == {"area_mm2": pytest.approx(10_000, rel=0.01), "length_mm": pytest.approx(100), "measured": True}
+    assert result["mesh"] == {"name": "quick", "cells": 512340, "layers_share": 0.8, "yplus": {"min": 4, "mean": 48, "max": 190}}
+    assert result["pressure"]["cp_max"] == pytest.approx(1) and result["pressure"]["cp_min"] == pytest.approx(-0.6)
+    assert result["versions"]["solver"] == "v2606"
+
+    document, _ = glb.read_glb(out / "flow.glb")
+    assert [node["name"] for node in document["nodes"]] == ["body"]
+
+    stages = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    fractions = [line["fraction"] for line in stages]
+    assert [line["stage"] for line in stages][0] == "surface" and stages[-1]["fraction"] == 1
+    assert fractions == sorted(fractions)
+    assert {line["stage"] for line in stages} == {"surface", "mesh", "start", "solve", "read"}
+
+
+def test_two_items_each_have_their_forces(tmp_path, write_job, solver_dir, stand_in, cubes):
+    stand_in()
+    items = [{"id": "body", "step": "/b.step", "matrix": IDENTITY}, {"id": "wing", "step": "/w.step", "matrix": IDENTITY}]
+    job, out = a_solve(tmp_path, write_job, solver_dir, items=items, ground={"offset_mm": None, "moving": True})
+    result = engine.solve(job, out)
+    check(result, ["body", "wing"])
+    assert result["forces"]["items"]["wing"]["drag_n"] == pytest.approx(DRAG / 2, rel=1e-3)
+    assert result["ground"]["moving"] is True and result["ground"]["offset_mm"] < 0
+    document, _ = glb.read_glb(out / "flow.glb")
+    assert [node["name"] for node in document["nodes"]] == ["body", "wing"]
+
+
+def test_a_solve_that_diverges_stops_at_once_and_leaves_no_case(tmp_path, write_job, solver_dir, stand_in, cubes):
+    ran = stand_in(diverge_at=30)
+    job, out = a_solve(tmp_path, write_job, solver_dir)
+    with pytest.raises(EngineError) as error:
+        engine.solve(job, out)
+    assert error.value.code == "diverged" and error.value.at == "solve"
+    assert "iteration 30" in error.value.message and "nan" in error.value.message
+    assert sorted(p.name for p in out.iterdir()) == ["run.log"]
+
+
+def test_a_fatal_error_is_a_crash_with_the_solver_s_words(tmp_path, write_job, solver_dir, stand_in, cubes):
+    stand_in(fail="potentialFoam")
+    job, out = a_solve(tmp_path, write_job, solver_dir)
+    with pytest.raises(EngineError) as error:
+        engine.solve(job, out)
+    assert (error.value.code, error.value.at) == ("crash", "start")
+    assert error.value.message == "The solver stopped: Cannot find patchField entry for inlet"
+    assert sorted(p.name for p in out.iterdir()) == ["run.log"]
+
+
+def test_an_open_surface_fails_before_any_program_runs(tmp_path, write_job, solver_dir, stand_in, monkeypatch):
+    ran = stand_in()
+    closed = a_surface("body")
+    open_one = surface.made("lid", closed.points * 1000, closed.triangles[2:], np.eye(4))
+    monkeypatch.setattr(surface, "of", lambda *_: (closed, open_one))
+    items = [{"id": "body", "step": "/b.step", "matrix": IDENTITY}, {"id": "lid", "step": "/l.step", "matrix": IDENTITY}]
+    job, out = a_solve(tmp_path, write_job, solver_dir, items=items)
+    with pytest.raises(EngineError) as error:
+        engine.solve(job, out)
+    assert error.value.code == "surface_open" and "lid" in error.value.message
+    assert ran.ran == [] and sorted(p.name for p in out.iterdir()) == ["run.log"]
+
+
+def test_two_items_that_overlap_fail_naming_both(tmp_path, write_job, solver_dir, stand_in, monkeypatch):
+    stand_in()
+    monkeypatch.setattr(surface, "of", lambda *_: (a_surface("body"), a_surface("wing", at=(50, 0, 0))))
+    items = [{"id": "body", "step": "/b.step", "matrix": IDENTITY}, {"id": "wing", "step": "/w.step", "matrix": IDENTITY}]
+    job, out = a_solve(tmp_path, write_job, solver_dir, items=items)
+    with pytest.raises(EngineError) as error:
+        engine.solve(job, out)
+    assert error.value.code == "overlap" and "body" in error.value.message and "wing" in error.value.message
+
+
+def test_no_solver_is_said_before_anything_is_made(tmp_path, write_job, monkeypatch, stand_in):
+    stand_in()
+    monkeypatch.setattr(flavour, "find", lambda _: None)
+    job = read(write_job(a_job()))
+    with pytest.raises(EngineError) as error:
+        engine.solve(job, tmp_path)
+    assert error.value.code == "no_solver" and "TUNEL_OPENFOAM" in error.value.message
+    assert list(tmp_path.glob("*.log")) == []
+
+
+def test_the_foundation_s_is_said_not_run(tmp_path, write_job, stand_in):
+    stand_in()
+    folder = an_install(tmp_path / "f14", exports={"WM_PROJECT_VERSION": "14"})
+    job = read(write_job(a_job(solver_dir=str(folder))))
+    with pytest.raises(EngineError) as error:
+        engine.solve(job, tmp_path)
+    assert error.value.code == "no_solver" and "Foundation" in error.value.message
+
+
+def test_versions_says_the_engine_gmsh_and_the_solver(monkeypatch, capsys):
+    monkeypatch.setattr(flavour, "find", lambda _: None)
+    assert engine.main(["versions"]) == 0
+    told = json.loads(capsys.readouterr().out)
+    assert {k: told[k] for k in ("ok", "engine", "version", "protocol", "solver")} == {
+        "ok": True, "engine": "tunel_kernel", "version": "1.0.0", "protocol": 1, "solver": {"found": False},
+    }
+    assert told["gmsh"] is None or told["gmsh"].count(".") == 2
+
+
+@pytest.mark.openfoam
+@pytest.mark.gmsh
+def test_a_100_mm_cube_in_free_air_settles_near_its_drag(tmp_path, write_job):
+    """By the real programs: slow, and run only where an install is found."""
+    (tmp_path / "make.geo").write_text('SetFactory("OpenCASCADE");\nBox(1) = {0, 0, 0, 100, 100, 100};\nSave "cube.step";\n')
+    subprocess.run(surface.gmsh_command("make.geo", "-0", "-nopopup"), cwd=tmp_path, check=True, capture_output=True, timeout=60)
+    job = read(write_job(a_job(items=[{"id": "cube", "step": str(tmp_path / "cube.step"), "matrix": IDENTITY}], threads=os.cpu_count() or 1)))
+    out = tmp_path / "out"
+    out.mkdir()
+    result = engine.solve(job, out)
+    assert result["settled"] in ("settled", "nearly")
+    assert 0.85 <= result["forces"]["total"]["cd"] <= 1.25
+    assert abs(result["forces"]["total"]["cl"]) < 0.05 and abs(result["forces"]["total"]["cs"]) < 0.05

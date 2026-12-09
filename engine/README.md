@@ -1,0 +1,167 @@
+# tunel's engine
+
+It makes a closed surface of each part with gmsh, writes a flow case, runs OpenFOAM's programs on it and draws the
+result. Apache-2.0. gmsh and OpenFOAM are GPL programs: the engine runs each as a program in its own process, imports
+neither and carries none of their code. Its case files are written from the keys the programs read, not from a
+tutorial's text.
+
+This offering is not approved or endorsed by OpenCFD Limited.
+OPENFOAM® is a registered trade mark of OpenCFD Limited.
+
+- gmsh is the `gmsh` program of the PyPI wheel pinned in `pyproject.toml` (4.15.2), in the engine's environment. The
+  wheel's script starts with whatever `python` is first on `PATH`, so the engine runs it with its environment's own
+  interpreter. It needs a few system libraries, `libGLU.so.1` among them.
+- OpenFOAM is not shipped. The engine runs ESI's (openfoam.com), v2406 or later, with MPI. It looks for the install in
+  this order: the job's `solver_dir`, `TUNEL_OPENFOAM`, `WM_PROJECT_DIR`, then `/usr/lib/openfoam/openfoam*`,
+  `/opt/OpenFOAM/OpenFOAM-v*`, `/opt/openfoam*` and `~/OpenFOAM/OpenFOAM-v*` (newest first in each). An install is a
+  folder with `etc/bashrc`, which is sourced once in `bash` to read its environment. The Foundation's (openfoam.org) is
+  found and said not to be run yet.
+
+Units: the job and the answer are in millimetres and newtons, in the first item's frame, Z up. Inside the case the
+engine works in metres.
+
+## The run protocol
+
+One process for each op: `python -m tunel_kernel <op> [args]`. Every line on stdout is one JSON object. The exit code is
+0, or 1 for a solve that failed and for arguments that name no op.
+
+| Op | What it answers |
+|---|---|
+| `ping` | `{ "ok": true, "engine": "tunel_kernel", "version": "1.0.0", "protocol": 1 }` |
+| `versions` | `{ "ok": true, "engine", "version", "protocol", "gmsh": "4.15.2" \| null, "solver": Solver }` |
+| `solve --job <file> --out <dir>` | stage lines, then one end line |
+
+`Solver` is `{ "found": false }`, or `{ "found": true, "flavour": "esi" | "foundation", "version": "v2606", "api": 2606
+| null, "dir": string, "mpi": bool, "usable": bool, "why": string | null }`. `usable` is true only for `esi` with `api`
+2406 or later, MPI and every program a solve runs; else `why` says why in a sentence.
+
+A stage line is `{ "event": "stage", "stage": "surface" | "mesh" | "start" | "solve" | "read", "line": string,
+"fraction": number }`. `fraction` runs from 0 to 1 over the whole solve: the surface to 0.05, the mesh to 0.3, the start
+to 0.35, the solve to 0.95 and the reading to 1. During the solve the line reads "Solving: iteration 12 of 500, drag
+310 N". A line is sent at most every half second, and at once for a new stage.
+
+The end line is `{ "ok": true, "result": Result }` or `{ "ok": false, "code": string, "message": string, "at": stage }`.
+
+| Code | When |
+|---|---|
+| `job` | `job.json` cannot be read or breaks a rule below, or the arguments name no op |
+| `mach` | the wind is past Mach 0.3 (about 103 m/s) |
+| `no_solver` | no install was found, or the one found cannot be run (said before anything is made) |
+| `surface_open` | an item's surface is not closed (naming the items) |
+| `overlap` | two items share volume, or the ground cuts through an item (naming them) |
+| `mesh` | gmsh could not make an item's surface, the mesher failed, or the mesh failed its check |
+| `diverged` | the solver's residuals ran away or it hit a floating point fault: it is stopped at once |
+| `timeout` | the whole ran past `run_s` |
+| `crash` | a program stopped with an error (its own words), the results cannot be read, a cancel, or a fault of the engine's own |
+
+A SIGTERM or SIGINT ends every program at once, and the case is deleted.
+
+## The job
+
+```json
+{ "protocol": 1, "type": "outside",
+  "items": [{ "id": "body", "step": "/abs/body.step", "matrix": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] }],
+  "wind": { "speed_ms": 27.8, "direction": [-1, 0, 0] },
+  "up": [0, 0, 1],
+  "ground": { "offset_mm": null, "moving": true },
+  "air": { "density": 1.225, "viscosity": 1.5e-5 },
+  "mesh": "quick", "reference": { "area_mm2": null, "length_mm": null },
+  "threads": 30, "run_s": 14100, "solver_dir": null }
+```
+
+- `items`: 1 to 16, each id once. `matrix` is row-major 4x4 and takes the item's millimetres into the first item's frame.
+  It may only move and turn.
+- `direction` is the unit vector the air moves along, and `up` the project's +Z in that frame. A unit vector may be off
+  by 0.001.
+- `ground` is null for free air. `offset_mm` is the plane `p . up = offset`. Null puts it at the lowest point of the
+  items, less one of the finest cells, so that no item stands on it in a face. A ground over the lowest point of an item
+  is refused.
+- `mesh` is `quick`, `normal` or `fine`. `speed_ms`, `density`, `viscosity`, `run_s`, `area_mm2` and `length_mm` are over
+  0. `threads` is a whole number of 1 or more. `solver_dir` is null or a folder.
+
+## The result
+
+`result.json`, and the `result` of the end line:
+
+```json
+{ "protocol": 1, "type": "outside",
+  "settled": "settled", "residuals": { "p": 8e-5, "U": 3e-5, "k": 2e-5, "omega": 1e-5 }, "drag_moved": 0.004,
+  "iterations": 412,
+  "mesh": { "name": "quick", "cells": 512340, "layers_share": 0.82, "yplus": { "min": 4, "mean": 48, "max": 190 } },
+  "wind": { "speed_ms": 27.8, "direction": [-1, 0, 0] }, "up": [0, 0, 1], "ground": { "offset_mm": -40.0, "moving": true },
+  "reference": { "area_mm2": 1850000, "length_mm": 4200, "measured": true },
+  "forces": { "total": { "drag_n": 310.2, "lift_n": -88.0, "side_n": 0.4, "cd": 0.355, "cl": -0.10, "cs": 0.0,
+                         "force_n": [-310.2, 0.4, -88.0], "moment_nm": [0, 12, 0], "centre_mm": [1900, 0, 310] },
+              "items": { "body": { "same keys": "as total" } } },
+  "pressure": { "cp_min": -1.8, "cp_max": 1.0 }, "ramp": ["#00224e", "..."],
+  "seconds": { "surface": 6, "mesh": 140, "solve": 260 }, "versions": { "solver": "v2606", "gmsh": "4.15.2" } }
+```
+
+- `settled` is `settled` when every residual is under 1e-4 and `drag_moved` is under 0.01, `nearly` when `drag_moved`
+  is under 0.05, else `not settled`. `drag_moved` is the spread of the drag over the last fifth of the iterations, over
+  its mean. `residuals` are the first residual of each field at the last iteration, the velocity's three as one.
+- A solve stops once it has been settled for 50 iterations, and not before a fifth of its cap: 500 iterations for
+  `quick`, 1500 for `normal`, 3000 for `fine`.
+- The forces are the means over the last fifth of the iterations. `drag_n` is along `direction`, `lift_n` along `up`
+  and `side_n` along `up x direction`. A coefficient is the force over `0.5 density speed² area`. `moment_nm` is about
+  the middle of the items' box, on the ground where there is one. `centre_mm` is the point of the force's line nearest
+  the item's middle, where an arrow may be drawn.
+- `reference`: the job's, or with `measured` the frontal area of the silhouette along `direction`, and the items'
+  length along it.
+- `layers_share` is the share of the skin with the wall layers asked for, as the mesher counted it. It and `yplus` are
+  null where the mesher or the solver did not say them.
+- `cp_min` and `cp_max` are of the pressure on the skin as the solver wrote it. `ramp` runs from `cp_min` (the first
+  colour) to 1.
+
+## The out folder
+
+What stays after a solve: `flow.glb`, `flow.refs.json`, `result.json` and `run.log` (its last 2000 lines). After a
+failure, `run.log` alone. The case, which can be gigabytes, is made in `out/case` and deleted when the solve ends,
+whatever the end.
+
+`flow.glb` has one node to an item, named by its id: the item's skin as the mesher made it, millimetres, unlit, with
+vertex colours from `ramp` by pressure coefficient. `flow.refs.json` is `{"format":1,"nodes":{"<id>":"<id>"},"ranges":[]}`.
+
+## The case
+
+The air's box is laid along the wind on the ground: 2 L ahead of the items, 5.5 L behind, 2 L to each side, 1.7 L above
+and, in free air, 2 L below, where L is the items' largest extent. Its inlet is the face the air comes in by and the
+outlet the one across, with `slip` on the rest. With pitch, every face but the ground takes the free stream as it comes.
+The flow is steady and incompressible, with the k-omega SST model and Spalding's wall function. The air comes in with 1 %
+turbulence and an eddy viscosity of 10 times its own. A moving ground runs at the air's speed along it.
+
+The mesher refines round each item's skin, with wall layers, and in a box over its wake. The background cell is the
+one that makes about 0.5 million cells for `quick`, 3 million for `normal` and 10 million for `fine` (`case.estimate`).
+With more than one thread the mesher and the solver run in parallel under `mpirun`, on at most as many processes as
+the computer has cores.
+
+## The modules
+
+| Module | What it does |
+|---|---|
+| `__main__` | the ops, and `solve` from the job to the result |
+| `events` | the lines on stdout |
+| `job` | reads and checks `job.json` |
+| `surface` | gmsh's surface of each STEP, whether it is closed, the frontal area, overlaps, the STL |
+| `flavour` | finds the install and reads its environment |
+| `case` | writes every file of the case and answers its steps |
+| `run` | runs a program at nice 10 within a limit, and ends everything below the engine at a cancel |
+| `logs` | the progress, the residuals and the failure words from the programs' output |
+| `read` | the forces, the skin's VTK and y+ |
+| `results` | how well it settled, the forces along the job's axes, `result.json` |
+| `glb` | `flow.glb` and its ref map |
+
+## Tests
+
+With `UV_CACHE_DIR` under the system's temporary folder and `UV_PROJECT_ENVIRONMENT` in the checkout:
+
+```sh
+uv sync --frozen
+uv run --no-sync pytest -m "not gmsh and not openfoam"
+uv run --no-sync pytest
+```
+
+The tests marked `gmsh` run the real gmsh and skip themselves where it does not start. Those marked `openfoam` run the
+real solver and skip themselves where no usable install is found: one meshes a cube and holds it to `checkMesh`, one
+solves a 100 mm cube in free air and holds its drag coefficient between 0.85 and 1.25. Every other test runs with
+stand-ins, so the suite passes on a computer with no OpenFOAM.

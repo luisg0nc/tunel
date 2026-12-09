@@ -1,0 +1,73 @@
+"""The shape of `result.json` as the protocol says it, held by hand: each key, its type and its range."""
+
+import math
+
+FORCE_KEYS = {"drag_n", "lift_n", "side_n", "cd", "cl", "cs", "force_n", "moment_nm", "centre_mm"}
+
+
+def _number(value, where, nullable=False):
+    if value is None and nullable:
+        return
+    assert isinstance(value, (int, float)) and not isinstance(value, bool), f"{where} is not a number: {value!r}"
+    assert math.isfinite(value), f"{where} is not finite"
+
+
+def _vector(value, where):
+    assert isinstance(value, list) and len(value) == 3, f"{where} is not three numbers"
+    for i, v in enumerate(value):
+        _number(v, f"{where}[{i}]")
+
+
+def _keys(value, keys, where):
+    assert isinstance(value, dict), f"{where} is not an object"
+    assert set(value) == set(keys), f"{where} has {sorted(value)}, not {sorted(keys)}"
+
+
+def _force(value, where):
+    _keys(value, FORCE_KEYS, where)
+    for key in ("drag_n", "lift_n", "side_n", "cd", "cl", "cs"):
+        _number(value[key], f"{where}.{key}")
+    for key in ("force_n", "moment_nm", "centre_mm"):
+        _vector(value[key], f"{where}.{key}")
+
+
+def check(result, item_ids):
+    _keys(
+        result,
+        {"protocol", "type", "settled", "residuals", "drag_moved", "iterations", "mesh", "wind", "up", "ground", "reference",
+         "forces", "pressure", "ramp", "seconds", "versions"},
+        "result",
+    )
+    assert result["protocol"] == 1 and result["type"] == "outside"
+    assert result["settled"] in ("settled", "nearly", "not settled")
+    _keys(result["residuals"], {"p", "U", "k", "omega"}, "residuals")
+    for key, value in result["residuals"].items():
+        _number(value, f"residuals.{key}")
+    _number(result["drag_moved"], "drag_moved")
+    assert isinstance(result["iterations"], int) and result["iterations"] > 0
+    mesh = result["mesh"]
+    _keys(mesh, {"name", "cells", "layers_share", "yplus"}, "mesh")
+    assert mesh["name"] in ("quick", "normal", "fine") and isinstance(mesh["cells"], int)
+    _number(mesh["layers_share"], "mesh.layers_share", nullable=True)
+    if mesh["yplus"] is not None:
+        _keys(mesh["yplus"], {"min", "mean", "max"}, "mesh.yplus")
+    _keys(result["wind"], {"speed_ms", "direction"}, "wind")
+    _vector(result["wind"]["direction"], "wind.direction")
+    _vector(result["up"], "up")
+    if result["ground"] is not None:
+        _keys(result["ground"], {"offset_mm", "moving"}, "ground")
+        _number(result["ground"]["offset_mm"], "ground.offset_mm")
+        assert isinstance(result["ground"]["moving"], bool)
+    _keys(result["reference"], {"area_mm2", "length_mm", "measured"}, "reference")
+    assert result["reference"]["area_mm2"] > 0 and result["reference"]["length_mm"] > 0
+    assert isinstance(result["reference"]["measured"], bool)
+    _keys(result["forces"], {"total", "items"}, "forces")
+    _force(result["forces"]["total"], "forces.total")
+    assert list(result["forces"]["items"]) == list(item_ids)
+    for item_id, value in result["forces"]["items"].items():
+        _force(value, f"forces.items.{item_id}")
+    _keys(result["pressure"], {"cp_min", "cp_max"}, "pressure")
+    assert result["pressure"]["cp_min"] <= result["pressure"]["cp_max"]
+    assert result["ramp"] and all(isinstance(c, str) and len(c) == 7 and c.startswith("#") for c in result["ramp"])
+    _keys(result["seconds"], {"surface", "mesh", "solve"}, "seconds")
+    _keys(result["versions"], {"solver", "gmsh"}, "versions")
