@@ -744,8 +744,14 @@ def _schemes() -> str:
     )
 
 
-def _solution() -> str:
+def _solution(by_pressure: bool = False) -> str:
+    """SIMPLEC, with the velocity relaxed to 0.9. `by_pressure`, for air let in by a total pressure: plain SIMPLE, the
+    pressure relaxed to 0.3 and the velocity to 0.7. There the speed at the face lowers the pressure, which draws more
+    air, and under SIMPLEC a real duct's inflow doubled at each iteration until it overflowed."""
     pressure = {"solver": "GAMG", "smoother": "GaussSeidel", "tolerance": 1e-7, "relTol": 0.01}
+    relaxation: dict[str, Any] = {"equations": {"U": 0.9, '"(k|omega)"': 0.7}}
+    if by_pressure:
+        relaxation = {"fields": {"p": 0.3}, "equations": {"U": 0.7, '"(k|omega)"': 0.7}}
     return dictionary(
         "fvSolution",
         {
@@ -754,9 +760,9 @@ def _solution() -> str:
                 "Phi": pressure,
                 '"(U|k|omega)"': {"solver": "smoothSolver", "smoother": "symGaussSeidel", "tolerance": 1e-8, "relTol": 0.1, "nSweeps": 1},
             },
-            "SIMPLE": {"nNonOrthogonalCorrectors": 0, "consistent": "yes"},
+            "SIMPLE": {"nNonOrthogonalCorrectors": 0, "consistent": "no" if by_pressure else "yes"},
             "potentialFlow": {"nNonOrthogonalCorrectors": 10},
-            "relaxationFactors": {"equations": {"U": 0.9, '"(k|omega)"': 0.7}},
+            "relaxationFactors": relaxation,
         },
     )
 
@@ -1106,7 +1112,7 @@ def _write_through(job: Job, body: surface.Surface, regions: Mapping[str, np.nda
         "system/snappyHexMeshDict": snappy,
         "system/controlDict": _control(functions, cap, False),
         "system/fvSchemes": _schemes(),
-        "system/fvSolution": _solution(),
+        "system/fvSolution": _solution(by_pressure=any(p.kind == "inlet" and p.pressure_pa is not None for p in ports)),
         "system/decomposeParDict": dictionary("decomposeParDict", {"numberOfSubdomains": processes, "method": "scotch"}),
         "constant/transportProperties": dictionary("transportProperties", {"transportModel": "Newtonian", "nu": job.air.viscosity}),
         "constant/turbulenceProperties": dictionary(

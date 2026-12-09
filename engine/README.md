@@ -324,6 +324,10 @@ Each opening's conditions by what the job gives:
 | outlet by pressure | `pressureInletOutletVelocity` (out as it comes, back in by the normal part) | `fixedValue`, the pressure over density |
 | outlet by flow | `flowRateOutletVelocity`, `volumetricFlowRate` | `zeroGradient` |
 
+The solver is SIMPLEC, the velocity relaxed to 0.9, but where an inlet is by pressure: there the speed at the face
+lowers the pressure, which draws more air, and SIMPLEC ran away on a real duct, so it is plain SIMPLE with the pressure
+relaxed to 0.3 and the velocity to 0.7. It settles more slowly.
+
 `k` and `omega` are `inletOutlet` on every opening; the wall is `noSlip` with the wall functions of outside. The air
 comes in with 5 % turbulence, of the inlets' largest speed: the one given, the flow over the area, or the speed a total
 pressure over the outlets' lowest would give (at least 0.1 m/s).
