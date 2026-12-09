@@ -1,4 +1,8 @@
-"""The shape of `result.json` as the protocol says it, held by hand: each key, its type and its range."""
+"""The shape of `result.json` as the protocol says it, held by hand: each key, its type and its range.
+
+Three keys may be null and no others: `ground` (free air), `mesh.layers_share` (the mesher printed no table of layers)
+and `mesh.yplus` (the solver wrote no y+).
+"""
 
 import math
 

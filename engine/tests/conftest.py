@@ -13,7 +13,7 @@ def a_job(**changes):
         "protocol": 1,
         "type": "outside",
         "items": [{"id": "body", "step": "/abs/body.step", "matrix": list(IDENTITY)}],
-        "wind": {"speed_ms": 27.8, "direction": [-1, 0, 0]},
+        "wind": {"speed_ms": 27.8, "direction": [-1, 0, 0], "ahead": [1, 0, 0]},
         "up": [0, 0, 1],
         "ground": None,
         "air": {"density": 1.225, "viscosity": 1.5e-5},

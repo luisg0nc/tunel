@@ -6,6 +6,8 @@ import pytest
 
 from conftest import a_job
 from tunel_kernel import __main__ as engine
+from tunel_kernel import events
+from tunel_kernel import run as programs
 
 
 def run(*args, cwd=None, env=None):
@@ -35,7 +37,7 @@ def test_a_broken_job_ends_with_why(tmp_path):
 
 
 def test_too_fast_ends_with_mach(tmp_path):
-    (tmp_path / "job.json").write_text(json.dumps(a_job(wind={"speed_ms": 150, "direction": [-1, 0, 0]})))
+    (tmp_path / "job.json").write_text(json.dumps(a_job(wind={"speed_ms": 150, "direction": [-1, 0, 0], "ahead": [1, 0, 0]})))
     code, lines = run("solve", "--job", str(tmp_path / "job.json"), "--out", str(tmp_path / "out"))
     assert code == 1 and lines[-1]["code"] == "mach"
 
@@ -48,3 +50,14 @@ def test_a_fault_of_the_engine_s_own_still_ends_in_a_line(monkeypatch, capsys, t
     assert engine.main(["solve", "--job", str(write_job(a_job())), "--out", str(tmp_path / "out")]) == 1
     last = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert last["ok"] is False and last["code"] == "crash" and "oops" in last["message"]
+
+
+def test_a_cancel_ends_cancelled_never_crash(monkeypatch, capsys, tmp_path, write_job):
+    def cancelled(*_):
+        raise programs.Cancelled()
+
+    monkeypatch.setattr(engine, "solve", cancelled)
+    monkeypatch.setattr(events, "current", "solve")
+    assert engine.main(["solve", "--job", str(write_job(a_job())), "--out", str(tmp_path / "out")]) == 143
+    last = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert last == {"ok": False, "code": "cancelled", "message": "The solve was cancelled.", "at": "solve"}

@@ -41,6 +41,8 @@ class Wind:
     speed_ms: float
     #: The unit vector the air moves along.
     direction: Vec3
+    #: The unit vector the thing travels along: the air's box is laid along its level part.
+    ahead: Vec3
 
 
 @dataclass(frozen=True)
@@ -211,7 +213,7 @@ def read(path: Path) -> Job:
 
     items = _items(job)
     windy = job.object("wind")
-    wind = Wind(windy.number("speed_ms", above=0), windy.unit("direction"))
+    wind = Wind(windy.number("speed_ms", above=0), windy.unit("direction"), windy.unit("ahead"))
     up = job.unit("up")
     ground = _ground(job)
     air = job.object("air")

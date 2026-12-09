@@ -3,9 +3,10 @@
 Written from the keys the programs read, never from a tutorial's text. Steady incompressible flow with the k-omega SST
 model and wall functions. The pressure is the solver's kinematic one (pressure over density), 0 far away.
 
-The air's box is laid along the wind: `a` the way the air goes on the ground, `u` up, `s` = `u` x `a`. Its inlet is the
-face the air comes in by and its outlet the one across. With pitch the air does not run along the box, and every face
-but the ground takes the free stream as it comes, in or out.
+The air's box is laid along the way the thing travels: `a` the level part of `ahead` turned round (the way the air goes
+past a thing that travels in still air), `u` up, `s` = `u` x `a`. Its inlet is the face ahead of the items and its
+outlet the one across. With yaw or pitch the air does not run along the box, and every face but the ground takes the
+free stream as it comes, in or out.
 """
 
 import math
@@ -84,6 +85,8 @@ class Geometry:
     area: float
     #: The ground's height along `u`, or None in free air.
     ground: float | None
+    #: The air's direction along `a`, `s` and `u`.
+    air: tuple[float, float, float] = (1.0, 0.0, 0.0)
 
 
 @dataclass(frozen=True)
@@ -164,12 +167,12 @@ def _uniform(value: float | Sequence[float]) -> str:
 # The items and the box ------------------------------------------------------------------------------------------------
 
 
-def _axes(direction: Sequence[float], up: Sequence[float]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _axes(ahead: Sequence[float], up: Sequence[float]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     u = np.asarray(up, dtype=float)
     u /= np.linalg.norm(u)
-    d = np.asarray(direction, dtype=float)
+    d = -np.asarray(ahead, dtype=float)
     a = d - (d @ u) * u
-    if np.linalg.norm(a) < 1e-9:  # Straight up or down: any way along the ground will do.
+    if np.linalg.norm(a) < 1e-9:  # Travelling straight up or down: any way along the ground will do.
         a = np.cross(u, np.eye(3)[int(np.argmin(np.abs(u)))])
     a /= np.linalg.norm(a)
     return a, np.cross(u, a), u
@@ -178,7 +181,7 @@ def _axes(direction: Sequence[float], up: Sequence[float]) -> tuple[np.ndarray, 
 def geometry(job: Job, surfaces: surface.Surfaces, ground_gap: float = 0.0) -> Geometry:
     """The items along the box's axes. A ground at the lowest point is put `ground_gap` (m) under it, so that no item
     stands on it in a line or a face, which the mesher cannot make cells of."""
-    a, s, u = _axes(job.wind.direction, job.up)
+    a, s, u = _axes(job.wind.ahead, job.up)
     points = np.concatenate([x.points for x in surfaces])
     along = points @ np.column_stack([a, s, u])
     low, high = along.min(axis=0), along.max(axis=0)
@@ -190,7 +193,8 @@ def geometry(job: Job, surfaces: surface.Surfaces, ground_gap: float = 0.0) -> G
     for x in surfaces:
         p, q, r = (x.points[x.triangles[:, i]] for i in range(3))
         area += float(np.linalg.norm(np.cross(q - p, r - p), axis=1).sum()) / 2
-    return Geometry(a, s, u, low, high, float((high - low).max()), area, ground)
+    d = np.asarray(job.wind.direction, dtype=float)
+    return Geometry(a, s, u, low, high, float((high - low).max()), area, ground, (float(d @ a), float(d @ s), float(d @ u)))
 
 
 def air_box(g: Geometry) -> Box:
@@ -202,10 +206,21 @@ def air_box(g: Geometry) -> Box:
 
 
 def wake_box(g: Geometry) -> Box:
+    """The box over the wake, from the items to `WAKE` lengths behind them. With yaw or pitch it leans the way the air
+    goes, by as far as the air moves across the box over that length."""
     margin = WAKE_MARGIN * g.length
     low = g.low - margin
     high = g.high + margin
-    high[0] = g.high[0] + WAKE * g.length
+    behind = WAKE * g.length
+    high[0] = g.high[0] + behind
+    along, across, upward = g.air
+    if along > 1e-9:
+        for axis, drift in ((1, across), (2, upward)):
+            lean = behind * drift / along
+            if lean > 0:
+                high[axis] += lean
+            else:
+                low[axis] += lean
     if g.ground is not None:
         low[2] = max(low[2], g.ground)
     return _box(g, low, high)
@@ -437,7 +452,8 @@ def _features(names: list[str]) -> str:
 
 def _boundary(job: Job, g: Geometry, velocity: np.ndarray, k: float, omega: float, field_name: str) -> dict[str, Any]:
     """Each patch's condition of one field."""
-    pitched = abs(float(np.asarray(job.wind.direction) @ g.u)) > PITCHED
+    # The air crosses the box with yaw or pitch: it may come in by any face but the ground.
+    pitched = math.hypot(g.air[1], g.air[2]) > PITCHED
     far = ["inlet", "outlet", "sides", "top"] + ([] if g.ground is not None else ["bottom"])
     free = {"U": _uniform(velocity), "k": _uniform(k), "omega": _uniform(omega)}
     conditions: dict[str, Any] = {}
@@ -466,8 +482,8 @@ def _boundary(job: Job, g: Geometry, velocity: np.ndarray, k: float, omega: floa
     for patch in walls:
         if field_name == "U":
             moving = patch == "ground" and job.ground is not None and job.ground.moving
-            # The road runs under the items at the air's speed along the ground.
-            road = velocity - (velocity @ g.u) * g.u
+            # The road runs under the items the way they travel, at the air's speed along that way.
+            road = (velocity @ g.a) * g.a
             conditions[patch] = {"type": "fixedValue", "value": _uniform(road)} if moving else {"type": "noSlip"}
         elif field_name == "p":
             conditions[patch] = {"type": "zeroGradient"}

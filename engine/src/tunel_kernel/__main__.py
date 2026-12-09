@@ -124,7 +124,7 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
         if job.reference.length_mm is not None:
             length = job.reference.length_mm
         else:
-            along = np.concatenate([s.points for s in surfaces]) @ np.asarray(job.wind.direction)
+            along = np.concatenate([s.points for s in surfaces]) @ np.asarray(job.wind.ahead)
             length = float(along.max() - along.min()) * 1000
         made = case.write(job, surfaces, solver, work / "case")
         seconds["surface"] = time.monotonic() - started
@@ -235,7 +235,7 @@ def _solve_op(args: list[str]) -> int:
     except EngineError as error:
         failed(error.code, error.message, error.at)
     except run.Cancelled:
-        failed("crash", "The solve was cancelled.", events.current)
+        failed("cancelled", "The solve was cancelled.", events.current)
         return 143
     except Exception as error:  # A fault of the engine's own still ends in a line the toolkit can read.
         print(repr(error), file=sys.stderr)

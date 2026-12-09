@@ -1,0 +1,17 @@
+{
+  "protocol": 1,
+  "type": "outside",
+  "items": [
+    { "id": "body", "step": "/work/kart/body.step", "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+    { "id": "wing", "step": "/work/kart/wing.step", "matrix": [1, 0, 0, 1800, 0, 1, 0, 0, 0, 0, 1, 350, 0, 0, 0, 1] }
+  ],
+  "wind": { "speed_ms": 27.8, "direction": [-1, 0, 0], "ahead": [1, 0, 0] },
+  "up": [0, 0, 1],
+  "ground": { "offset_mm": null, "moving": true },
+  "air": { "density": 1.225, "viscosity": 1.5e-5 },
+  "mesh": "quick",
+  "reference": { "area_mm2": null, "length_mm": null },
+  "threads": 8,
+  "run_s": 14100,
+  "solver_dir": null
+}

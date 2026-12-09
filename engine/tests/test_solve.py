@@ -27,9 +27,12 @@ DRAG = 0.5 * 1.225 * 27.8**2 * 0.01 * 1.05
 class StandIn:
     """The programs of a run. `diverge_at` makes the solver's residuals run away there."""
 
-    def __init__(self, diverge_at=None, fail=None):
+    def __init__(self, diverge_at=None, fail=None, layers=True, yplus=True):
         self.diverge_at = diverge_at
         self.fail = fail
+        #: Whether the mesher prints its table of layers, and whether the solver writes y+.
+        self.layers = layers
+        self.yplus = yplus
         self.ran: list[str] = []
 
     def __call__(self, argv, *, cwd, env, log, timeout_s, on_line=lambda _: None):
@@ -40,7 +43,7 @@ class StandIn:
             for line in ["--> FOAM FATAL ERROR: (openfoam-2606)", "Cannot find patchField entry for inlet", "", "FOAM exiting"]:
                 on_line(line)
             return 1
-        if name == "snappyHexMesh":
+        if name == "snappyHexMesh" and self.layers:
             for line in ["Refinement phase", "Morphing phase", "Shrinking and layer addition phase",
                          "patch      faces        layers        overall thickness",
                          "                          target   mesh     [m]       [%]",
@@ -81,10 +84,11 @@ class StandIn:
             head = "# Force\n# CofR : (0 0 0)\n#\n# Time\tviscous_x\tviscous_y\tviscous_z\ttotal_z\ttotal_x\ttotal_y\tpressure_x\tpressure_y\tpressure_z\n"
             (folder / "force.dat").write_text(head + "".join(f"{i}\t-0.1\t0\t0\t0\t{-d * share:g}\t0\t{-d * share + 0.1:g}\t0\t0\n" for i, d in rows))
             (folder / "moment.dat").write_text("# Moment\n# Time\ttotal_x\ttotal_y\ttotal_z\n" + "".join(f"{i}\t0\t{0.05 * d * share:g}\t0\n" for i, d in rows))
-        (case / "postProcessing" / "yPlus" / "0").mkdir(parents=True)
-        (case / "postProcessing" / "yPlus" / "0" / "yPlus.dat").write_text(
-            "# y+ ()\n# Time\tpatch\tmin\tmax\taverage\n" + "".join(f"{last}\t{s}\t4\t190\t48\n" for s in functions["skin"]["surfaces"])
-        )
+        if self.yplus:
+            (case / "postProcessing" / "yPlus" / "0").mkdir(parents=True)
+            (case / "postProcessing" / "yPlus" / "0" / "yPlus.dat").write_text(
+                "# y+ ()\n# Time\tpatch\tmin\tmax\taverage\n" + "".join(f"{last}\t{s}\t4\t190\t48\n" for s in functions["skin"]["surfaces"])
+            )
         skin = case / "postProcessing" / "skin" / str(last)
         skin.mkdir(parents=True)
         for i, name in enumerate(functions["skin"]["surfaces"]):
@@ -181,6 +185,21 @@ def test_a_solve_that_diverges_stops_at_once_and_leaves_no_case(tmp_path, write_
         engine.solve(job, out)
     assert error.value.code == "diverged" and error.value.at == "solve"
     assert "iteration 30" in error.value.message and "nan" in error.value.message
+    assert sorted(p.name for p in out.iterdir()) == ["run.log"]
+
+
+def test_a_cancel_ends_every_program_and_leaves_no_case(tmp_path, write_job, solver_dir, stand_in, cubes, monkeypatch):
+    standing = stand_in()
+
+    def cancel(argv, **kwargs):
+        if "simpleFoam" in argv:
+            raise run.Cancelled()
+        return StandIn.__call__(standing, argv, **kwargs)
+
+    monkeypatch.setattr(run, "program", cancel)
+    job, out = a_solve(tmp_path, write_job, solver_dir)
+    with pytest.raises(run.Cancelled):
+        engine.solve(job, out)
     assert sorted(p.name for p in out.iterdir()) == ["run.log"]
 
 

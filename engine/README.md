@@ -52,27 +52,38 @@ The end line is `{ "ok": true, "result": Result }` or `{ "ok": false, "code": st
 | `mesh` | gmsh could not make an item's surface, the mesher failed, or the mesh failed its check |
 | `diverged` | the solver's residuals ran away or it hit a floating point fault: it is stopped at once |
 | `timeout` | the whole ran past `run_s` |
-| `crash` | a program stopped with an error (its own words), the results cannot be read, a cancel, or a fault of the engine's own |
+| `cancelled` | the engine was sent a SIGTERM or SIGINT; `message` is "The solve was cancelled." and the exit code 143 |
+| `crash` | a program stopped with an error (its own words), the results cannot be read, or a fault of the engine's own |
 
 A SIGTERM or SIGINT ends every program at once, and the case is deleted.
 
 ## The job
 
 ```json
-{ "protocol": 1, "type": "outside",
-  "items": [{ "id": "body", "step": "/abs/body.step", "matrix": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] }],
-  "wind": { "speed_ms": 27.8, "direction": [-1, 0, 0] },
+{
+  "protocol": 1,
+  "type": "outside",
+  "items": [
+    { "id": "body", "step": "/work/kart/body.step", "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+    { "id": "wing", "step": "/work/kart/wing.step", "matrix": [1, 0, 0, 1800, 0, 1, 0, 0, 0, 0, 1, 350, 0, 0, 0, 1] }
+  ],
+  "wind": { "speed_ms": 27.8, "direction": [-1, 0, 0], "ahead": [1, 0, 0] },
   "up": [0, 0, 1],
   "ground": { "offset_mm": null, "moving": true },
   "air": { "density": 1.225, "viscosity": 1.5e-5 },
-  "mesh": "quick", "reference": { "area_mm2": null, "length_mm": null },
-  "threads": 30, "run_s": 14100, "solver_dir": null }
+  "mesh": "quick",
+  "reference": { "area_mm2": null, "length_mm": null },
+  "threads": 8,
+  "run_s": 14100,
+  "solver_dir": null
+}
 ```
 
 - `items`: 1 to 16, each id once. `matrix` is row-major 4x4 and takes the item's millimetres into the first item's frame.
   It may only move and turn.
-- `direction` is the unit vector the air moves along, and `up` the project's +Z in that frame. A unit vector may be off
-  by 0.001.
+- `direction` is the unit vector the air moves along, `ahead` the unit vector the thing travels along, and `up` the
+  project's +Z, all in that frame. A unit vector may be off by 0.001. Straight on, `direction` is `ahead` turned round;
+  with yaw or pitch the two differ.
 - `ground` is null for free air. `offset_mm` is the plane `p . up = offset`. Null puts it at the lowest point of the
   items, less one of the finest cells, so that no item stands on it in a face. A ground over the lowest point of an item
   is refused.
@@ -107,9 +118,10 @@ A SIGTERM or SIGINT ends every program at once, and the case is deleted.
   the middle of the items' box, on the ground where there is one. `centre_mm` is the point of the force's line nearest
   the item's middle, where an arrow may be drawn.
 - `reference`: the job's, or with `measured` the frontal area of the silhouette along `direction`, and the items'
-  length along it.
-- `layers_share` is the share of the skin with the wall layers asked for, as the mesher counted it. It and `yplus` are
-  null where the mesher or the solver did not say them.
+  length along `ahead`.
+- `layers_share` is the share of the skin with the wall layers asked for, as the mesher counted it, and is null where
+  the mesher printed no table of layers. `yplus` is null where the solver wrote no y+. `ground` is null in free air.
+  These three are the only keys of a result that may be null.
 - `cp_min` and `cp_max` are of the pressure on the skin as the solver wrote it. `ramp` runs from `cp_min` (the first
   colour) to 1.
 
@@ -124,16 +136,32 @@ vertex colours from `ramp` by pressure coefficient. `flow.refs.json` is `{"forma
 
 ## The case
 
-The air's box is laid along the wind on the ground: 2 L ahead of the items, 5.5 L behind, 2 L to each side, 1.7 L above
-and, in free air, 2 L below, where L is the items' largest extent. Its inlet is the face the air comes in by and the
-outlet the one across, with `slip` on the rest. With pitch, every face but the ground takes the free stream as it comes.
-The flow is steady and incompressible, with the k-omega SST model and Spalding's wall function. The air comes in with 1 %
-turbulence and an eddy viscosity of 10 times its own. A moving ground runs at the air's speed along it.
+The air's box is laid along the level part of `ahead`: 2 L ahead of the items, 5.5 L behind, 2 L to each side, 1.7 L
+above and, in free air, 2 L below, where L is the items' largest extent. Straight on, its inlet is the face ahead and
+the outlet the one across, with `slip` on the rest. With yaw or pitch the air crosses the box, and every face but the
+ground takes the free stream as it comes, in or out. The flow is steady and incompressible, with the k-omega SST model
+and Spalding's wall function. The air comes in with 1 % turbulence and an eddy viscosity of 10 times its own. A moving
+ground runs the way the thing travels, at the air's speed along that way.
 
-The mesher refines round each item's skin, with wall layers, and in a box over its wake. The background cell is the
+The mesher refines round each item's skin, with wall layers, and in a box over its wake, which leans the way the air
+goes with yaw or pitch. The background cell is the
 one that makes about 0.5 million cells for `quick`, 3 million for `normal` and 10 million for `fine` (`case.estimate`).
 With more than one thread the mesher and the solver run in parallel under `mpirun`, on at most as many processes as
 the computer has cores.
+
+## The fixtures
+
+`tests/fixtures/` holds the contract as files, for the toolkit's TypeScript tests to read:
+
+- `job.outside.json` is the job shown above, with two items and a ground. `tests/test_fixtures.py` holds it equal to
+  this README's example and reads it with `job.read`.
+- `result.outside.json` is the result the tests' stand-in solve makes of that job.
+- `result.nulls.json` is the result of the same job in free air, with no table of layers and no y+, so `ground`,
+  `layers_share` and `yplus` are null.
+
+The stand-in writes the files a run would, but its numbers are made up. The tests hold both results to what the engine
+makes now, except `seconds`. After a change to the result, `TUNEL_WRITE_FIXTURES=1 uv run --no-sync pytest
+tests/test_fixtures.py` writes them again.
 
 ## The modules
 

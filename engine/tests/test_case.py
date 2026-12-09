@@ -137,12 +137,53 @@ def test_free_air_has_no_ground(tmp_path, write_job, solver):
 
 def test_pitch_takes_the_free_stream_on_every_face(tmp_path, write_job, solver):
     pitch = math.radians(10)
-    _, _, work = written(tmp_path, write_job, solver, wind={"speed_ms": 30, "direction": [-math.cos(pitch), 0, -math.sin(pitch)]})
+    _, _, work = written(tmp_path, write_job, solver, wind={"speed_ms": 30, "direction": [-math.cos(pitch), 0, -math.sin(pitch)], "ahead": [1, 0, 0]})
     u = parse((work / "0.orig" / "U").read_text())["boundaryField"]
     p = parse((work / "0.orig" / "p").read_text())["boundaryField"]
     for patch in ("inlet", "outlet", "sides", "top", "bottom"):
         assert u[patch]["type"] == "freestreamVelocity" and p[patch]["type"] == "freestreamPressure"
         assert vector(u[patch]["freestreamValue"]) == pytest.approx([-30 * math.cos(pitch), 0, -30 * math.sin(pitch)])
+
+
+def wake_corners(work):
+    text = (work / "constant" / "triSurface" / "wake.stl").read_text()
+    return np.array([[float(v) for v in line.split()[1:]] for line in text.splitlines() if line.strip().startswith("vertex")])
+
+
+def test_with_yaw_the_box_stays_along_ahead_and_the_air_crosses_it(tmp_path, write_job, solver):
+    yaw = math.radians(10)
+    air = [-math.cos(yaw), -math.sin(yaw), 0]
+    _, _, work = written(tmp_path, write_job, solver, wind={"speed_ms": 30, "direction": air, "ahead": [1, 0, 0]}, ground={"offset_mm": None, "moving": True})
+    corners, patches = block(work)
+    # The box is square to the way the thing travels: its corners have two x and two y each.
+    assert len(set(np.round(corners[:, 0], 9))) == 2 and len(set(np.round(corners[:, 1], 9))) == 2
+    inlet = corners[patches["inlet"][1][0]].mean(axis=0)
+    assert inlet[0] == pytest.approx(corners[:, 0].max())
+    u = parse((work / "0.orig" / "U").read_text())["boundaryField"]
+    for patch in ("inlet", "outlet", "sides", "top"):
+        assert u[patch]["type"] == "freestreamVelocity"
+        assert vector(u[patch]["freestreamValue"]) == pytest.approx([30 * v for v in air])
+    # The road runs under the thing the way it travels, at the air's speed along that way.
+    assert vector(u["ground"]["value"]) == pytest.approx([-30 * math.cos(yaw), 0, 0])
+    # The wake's refinement leans the way the air goes: past the cube's side, by the yaw over the wake's length.
+    wake = wake_corners(work)
+    assert wake[:, 1].min() == pytest.approx(-case.WAKE_MARGIN * 0.1 - math.tan(yaw) * case.WAKE * 0.1, rel=1e-6)
+    assert wake[:, 1].max() == pytest.approx(0.1 + case.WAKE_MARGIN * 0.1)
+
+
+def test_with_no_yaw_the_wake_is_straight_behind(tmp_path, write_job, solver):
+    _, _, work = written(tmp_path, write_job, solver)
+    wake = wake_corners(work)
+    assert wake[:, 1].min() == pytest.approx(-case.WAKE_MARGIN * 0.1) and wake[:, 0].min() == pytest.approx(-case.WAKE * 0.1)
+
+
+def test_the_box_lies_along_the_level_part_of_ahead(tmp_path, write_job, solver):
+    climb = math.radians(20)
+    way = [math.cos(climb), 0, math.sin(climb)]
+    _, _, work = written(tmp_path, write_job, solver, wind={"speed_ms": 30, "direction": [-v for v in way], "ahead": way})
+    corners, patches = block(work)
+    assert len(set(np.round(corners[:, 0], 9))) == 2 and len(set(np.round(corners[:, 2], 9))) == 2
+    assert corners[patches["inlet"][1][0]].mean(axis=0)[0] == pytest.approx(corners[:, 0].max())
 
 
 def test_the_stl_is_in_metres_one_file_to_an_item(tmp_path, write_job, solver):
