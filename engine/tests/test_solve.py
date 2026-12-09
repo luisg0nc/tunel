@@ -3,6 +3,7 @@ the skin's VTK and y+."""
 
 import json
 import math
+import re
 import os
 import subprocess
 from pathlib import Path
@@ -73,7 +74,7 @@ class StandIn:
             for line in lines:
                 on_line(line.replace("0.03", f"{residual:g}").replace("0.02", f"{residual:g}").replace("0.004", f"{residual:g}").replace("0.005", f"{residual:g}"))
             rows.append((iteration, drag))
-            if parse((case / "system" / "controlDict").read_text())["stopAt"] == "writeNow":
+            if re.search(r"^stopAt\s+writeNow;", (case / "system" / "controlDict").read_text(), re.M):
                 break
         last = rows[-1][0]
         for name in forces:

@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from . import surface
+from . import air, surface
 from .flavour import Solver
 from .job import Job
 
@@ -120,6 +120,9 @@ class Case:
     velocity: np.ndarray
     k: float
     omega: float
+    #: The box of points the air is sampled at, and those of its points asked of the solver (m).
+    grid: air.Grid
+    cloud: np.ndarray
 
 
 # The dictionaries' syntax ---------------------------------------------------------------------------------------------
@@ -523,7 +526,7 @@ def _field(job: Job, g: Geometry, name: str, velocity: np.ndarray, k: float, ome
     )
 
 
-def _functions(job: Job, names: list[str], patches: list[str], centre: np.ndarray, cap: int) -> dict[str, Any]:
+def _functions(job: Job, names: list[str], patches: list[str], centre: np.ndarray, cap: int, cloud: np.ndarray) -> dict[str, Any]:
     def forces(patch: str, log: bool) -> dict[str, Any]:
         return {
             "type": "forces",
@@ -557,10 +560,24 @@ def _functions(job: Job, names: list[str], patches: list[str], centre: np.ndarra
         "interpolationScheme": "cellPoint",
         "surfaces": {name: {"type": "patch", "patches": f"({patch})", "triangulate": True} for name, patch in zip(names, patches)},
     }
+    # The air at the grid's points, at the last write alone. A point in no cell of the mesh is left out by the solver.
+    # Not buffered, the raw writer puts one field to a file, under a header that names the columns.
+    functions["air"] = {
+        "type": "sets",
+        "libs": "(sampling)",
+        "writeControl": "writeTime",
+        "fields": "(p U)",
+        "interpolationScheme": "cellPoint",
+        "setFormat": "raw",
+        "formatOptions": {"raw": {"buffer": False, "precision": 8}},
+        "sets": {"cloud": {"type": "cloud", "axis": "xyz", "points": air.cloud_text(cloud)}},
+    }
     return functions
 
 
-def control_dict(job: Job, names: list[str], patches: list[str], centre: np.ndarray, cap: int, stop_now: bool = False) -> str:
+def control_dict(
+    job: Job, names: list[str], patches: list[str], centre: np.ndarray, cap: int, cloud: np.ndarray, stop_now: bool = False
+) -> str:
     """The run's control. With `stop_now` the solver writes at its next iteration and ends there, which is how a run
     that has settled is stopped: the solver reads this file again at each iteration."""
     return dictionary(
@@ -581,7 +598,7 @@ def control_dict(job: Job, names: list[str], patches: list[str], centre: np.ndar
             "timeFormat": "general",
             "timePrecision": 6,
             "runTimeModifiable": True,
-            "functions": _functions(job, names, patches, centre, cap),
+            "functions": _functions(job, names, patches, centre, cap, cloud),
         },
     )
 
@@ -657,12 +674,15 @@ def write(job: Job, surfaces: surface.Surfaces, solver: Solver, work: Path) -> C
         # One file to an item, whose one solid has the item's safe name: its patch is that name, or that name twice.
         surface.write_stl((made,), work / "constant" / "triSurface" / f"{name}.stl", [name])
     _box_stl(wake_box(g), work / "constant" / "triSurface" / "wake.stl")
+    ground_mm = None if g.ground is None else g.ground * 1000
+    grid = air.grid(job, surfaces, ground_mm)
+    cloud = grid.points_m()[air.over_ground(grid, job, ground_mm)]
 
     files = {
         "system/blockMeshDict": _block_mesh(box, sized.cell, g.ground is not None),
         "system/surfaceFeatureExtractDict": _features(names),
         "system/snappyHexMeshDict": _snappy(names, sized, _inside(g, box, sized.cell), processes, AIMS[job.mesh]),
-        "system/controlDict": control_dict(job, names, patches, centre, cap),
+        "system/controlDict": control_dict(job, names, patches, centre, cap, cloud),
         "system/fvSchemes": _schemes(),
         "system/fvSolution": _solution(),
         "system/decomposeParDict": dictionary("decomposeParDict", {"numberOfSubdomains": processes, "method": "scotch"}),
@@ -690,8 +710,7 @@ def write(job: Job, surfaces: surface.Surfaces, solver: Solver, work: Path) -> C
         Step("start", "potentialFoam", parallel("potentialFoam", "-writephi")),
         Step("solve", "simpleFoam", parallel("simpleFoam")),
     ]
-    ground_mm = None if g.ground is None else g.ground * 1000
-    return Case(work, steps, processes, sized, ground_mm, centre, patches, names, cap, velocity, k, omega)
+    return Case(work, steps, processes, sized, ground_mm, centre, patches, names, cap, velocity, k, omega, grid, cloud)
 
 
 def place_fields(case: Case) -> None:
@@ -709,5 +728,5 @@ def stop_now(case: Case, job: Job) -> None:
     written."""
     path = case.folder / "system" / "controlDict"
     fresh = path.with_name("controlDict.new")
-    fresh.write_text(control_dict(job, case.names, case.patches, case.centre, case.cap, stop_now=True))
+    fresh.write_text(control_dict(job, case.names, case.patches, case.centre, case.cap, case.cloud, stop_now=True))
     os.replace(fresh, path)

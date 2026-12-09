@@ -54,6 +54,16 @@ def pytest_collection_modifyitems(items):
                     item.add_marker(pytest.mark.skip(reason=asked[program]))
 
 
+@pytest.fixture(autouse=True)
+def small_air(request, monkeypatch):
+    """A case of a test samples the air at a few hundred points, not at a quarter of a million, which its dictionaries
+    would carry: a test marked `real_grid` has the protocol's counts."""
+    if request.node.get_closest_marker("real_grid") is None:
+        from tunel_kernel import air
+
+        monkeypatch.setattr(air, "COUNTS", {"quick": (12, 6), "normal": (16, 8), "fine": (16, 8)})
+
+
 @pytest.fixture
 def write_job(tmp_path):
     def write(job) -> Path:
