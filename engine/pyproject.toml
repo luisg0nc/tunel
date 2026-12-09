@@ -27,5 +27,6 @@ testpaths = ["tests"]
 norecursedirs = ["fixtures"]
 markers = [
     "gmsh: runs the real gmsh (skipped when it does not start)",
+    "real_grid: the air's grid at the protocol's counts, not the tests' small one",
     "openfoam: runs the real flow solver (skipped when no usable install is found)",
 ]

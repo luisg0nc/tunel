@@ -104,6 +104,18 @@ def force_entry(job: Job, force: np.ndarray, moment: np.ndarray, about: np.ndarr
     }
 
 
+def probe(skins: Sequence[Any], job: Job) -> bytes:
+    """`probe.bin`: for each vertex of the skins, in `flow.glb`'s order, the pressure coefficient, the pressure in Pa
+    (gauge, with the job's density) and the wall shear stress in Pa (NaN where the solver wrote none), as `float32`."""
+    q = 0.5 * job.air.density * job.wind.speed_ms**2
+    rows = []
+    for skin in skins:
+        cp = np.asarray(skin.cp, dtype=float)
+        shear = np.asarray(skin.shear, dtype=float) if skin.shear is not None else np.full(len(cp), np.nan)
+        rows.append(np.column_stack([cp, cp * q, shear]))
+    return np.concatenate(rows).astype("<f4").tobytes() if rows else b""
+
+
 def mean_of_last(values: np.ndarray) -> np.ndarray:
     return _last(values).mean(axis=0)
 
@@ -125,6 +137,9 @@ def of(
     cp: tuple[float, float],
     seconds: Mapping[str, float],
     versions: Mapping[str, str | None],
+    friction: float,
+    air: Mapping[str, Any],
+    lines: tuple[int, int],
 ) -> dict[str, Any]:
     """`result.json`, as the protocol says it."""
     area, length, measured = reference
@@ -150,4 +165,7 @@ def of(
         "ramp": RAMP,
         "seconds": {name: round(value, 1) for name, value in seconds.items()},
         "versions": dict(versions),
+        "friction": {"max_pa": _round(friction, 4)},
+        "air": dict(air),
+        "lines": {"count": lines[0], "points": lines[1]},
     }

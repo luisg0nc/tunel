@@ -3,6 +3,7 @@ the skin's VTK and y+."""
 
 import json
 import math
+import re
 import os
 import subprocess
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 
 from conftest import IDENTITY, a_job
 from case_dict import parse
+import air_file
 from result_schema import check
 from shapes import a_surface
 from test_flavour import ESI, an_install
@@ -27,12 +29,13 @@ DRAG = 0.5 * 1.225 * 27.8**2 * 0.01 * 1.05
 class StandIn:
     """The programs of a run. `diverge_at` makes the solver's residuals run away there."""
 
-    def __init__(self, diverge_at=None, fail=None, layers=True, yplus=True):
+    def __init__(self, diverge_at=None, fail=None, layers=True, yplus=True, cloud=True):
         self.diverge_at = diverge_at
         self.fail = fail
-        #: Whether the mesher prints its table of layers, and whether the solver writes y+.
+        #: Whether the mesher prints its table of layers, whether the solver writes y+, and the sampled air.
         self.layers = layers
         self.yplus = yplus
+        self.cloud = cloud
         self.ran: list[str] = []
 
     def __call__(self, argv, *, cwd, env, log, timeout_s, on_line=lambda _: None):
@@ -58,7 +61,11 @@ class StandIn:
         return 0
 
     def solve(self, case, on_line):
-        control = parse((case / "system" / "controlDict").read_text())
+        text = (case / "system" / "controlDict").read_text()
+        # The cloud's points are read apart: the tests' parser is slow on a quarter of a million of them.
+        cloud = re.search(r"points\s+\(\n(.*?)\n\);", text, re.S)
+        points = np.array(cloud.group(1).replace("(", " ").replace(")", " ").split(), dtype=float).reshape(-1, 3)
+        control = parse(text[: cloud.start()] + "points ();" + text[cloud.end() :])
         cap = int(control["endTime"])
         functions = control["functions"]
         forces = [name for name, f in functions.items() if f["type"] == "forces"]
@@ -73,7 +80,9 @@ class StandIn:
             for line in lines:
                 on_line(line.replace("0.03", f"{residual:g}").replace("0.02", f"{residual:g}").replace("0.004", f"{residual:g}").replace("0.005", f"{residual:g}"))
             rows.append((iteration, drag))
-            if parse((case / "system" / "controlDict").read_text())["stopAt"] == "writeNow":
+            with open(case / "system" / "controlDict") as head:
+                stopping = re.search(r"^stopAt\s+writeNow;", head.read(4096), re.M)
+            if stopping:
                 break
         last = rows[-1][0]
         for name in forces:
@@ -89,6 +98,8 @@ class StandIn:
             (case / "postProcessing" / "yPlus" / "0" / "yPlus.dat").write_text(
                 "# y+ ()\n# Time\tpatch\tmin\tmax\taverage\n" + "".join(f"{last}\t{s}\t4\t190\t48\n" for s in functions["skin"]["surfaces"])
             )
+        if self.cloud:
+            self.write_cloud(case / "postProcessing" / "air" / str(last), points, len(functions["skin"]["surfaces"]))
         skin = case / "postProcessing" / "skin" / str(last)
         skin.mkdir(parents=True)
         for i, name in enumerate(functions["skin"]["surfaces"]):
@@ -104,6 +115,24 @@ class StandIn:
             text += [f"CELL_DATA {len(faces)}", "FIELD attributes 2", f"p 1 {len(faces)} float"] + [f"{v:g}" for v in p]
             text += [f"wallShearStress 3 {len(faces)} float"] + ["0.5 0 0"] * len(faces)
             (skin / f"{name}.vtk").write_text("\n".join(text) + "\n")
+
+
+    @staticmethod
+    def write_cloud(folder, points, items):
+        """The air at the cloud's points, as the raw writer leaves it unbuffered: no point inside a cube, which is in no
+        cell of the mesh. The air slows ahead of the cubes and its pressure rises there."""
+        inside = np.zeros(len(points), dtype=bool)
+        for i in range(items):
+            low = np.array([0.3 * i, 0, 0])
+            inside |= ((points >= low) & (points <= low + 0.1)).all(axis=1)
+        kept = points[~inside]
+        near = np.exp(-(((kept[:, 0] - 0.15) / 0.2) ** 2))
+        U = np.column_stack([-27.8 * (1 - 0.5 * near), 3 * near * np.sign(kept[:, 1] - 0.05), np.zeros(len(kept))])
+        p = 0.5 * 27.8**2 * (0.6 * near - 0.1)
+        folder.mkdir(parents=True)
+        rows = lambda values: "".join(f"{x:.8g} {y:.8g} {z:.8g} {' '.join(f'{v:.8g}' for v in np.atleast_1d(w))}\n" for (x, y, z), w in zip(kept, values))
+        (folder / "p_cloud.raw").write_text(f"# p  \n# POINT_DATA {len(kept)}\n# x y z  p\n" + rows(p))
+        (folder / "U_cloud.raw").write_text(f"# U  \n# POINT_DATA {len(kept)}\n# x y z  U_x U_y U_z\n" + rows(U))
 
 
 @pytest.fixture
@@ -146,7 +175,9 @@ def test_a_solve_ends_with_its_result_and_no_case(tmp_path, write_job, solver_di
     job, out = a_solve(tmp_path, write_job, solver_dir)
     result = engine.solve(job, out)
     check(result, ["body"])
-    assert sorted(p.name for p in out.iterdir()) == ["flow.glb", "flow.refs.json", "result.json", "run.log"]
+    assert sorted(p.name for p in out.iterdir()) == [
+        "air.bin", "flow.glb", "flow.refs.json", "friction.glb", "lines.glb", "probe.bin", "result.json", "run.log",
+    ]
     assert cases_in(job) == []
     assert json.loads((out / "result.json").read_text()) == result
     assert ran.ran == ["blockMesh", "surfaceFeatureExtract", "decomposePar", "snappyHexMesh", "checkMesh", "potentialFoam", "simpleFoam"]
@@ -321,3 +352,48 @@ def test_a_solve_first_removes_the_cases_a_killed_run_left(tmp_path, write_job, 
     assert cases_in(job) == ["notes.txt"]
     # A link is taken away, never followed.
     assert (elsewhere / "kept").exists()
+
+
+def test_a_solve_leaves_the_air_the_lines_the_friction_and_the_probe(tmp_path, write_job, solver_dir, stand_in, cubes):
+    stand_in()
+    job, out = a_solve(tmp_path, write_job, solver_dir)
+    result = engine.solve(job, out)
+    told = air_file.read((out / "air.bin").read_bytes())
+    assert result["air"]["n"] == list(told.n) and result["air"]["speed_max_ms"] == pytest.approx(told.speed_max, rel=1e-5)
+    # The cells inside the cube have no air; those far from it have.
+    middles = (told.box_min + (np.indices(told.n[::-1]).reshape(3, -1)[::-1].T + 0.5) * (told.box_max - told.box_min) / told.n)
+    inside = ((middles >= 0) & (middles <= 100)).all(axis=1)
+    assert np.isnan(told.speed[inside]).all() and np.isfinite(told.speed[~inside]).all()
+    assert result["lines"]["count"] > 0 and result["lines"]["points"] >= 8 * result["lines"]["count"]
+    document, _ = glb.read_glb(out / "lines.glb")
+    assert [n["name"] for n in document["nodes"]] == ["skin", "lines"]
+    flow, _ = glb.read_glb(out / "flow.glb")
+    vertices = sum(flow["accessors"][m["primitives"][0]["attributes"]["POSITION"]]["count"] for m in flow["meshes"])
+    assert (out / "probe.bin").stat().st_size == 12 * vertices
+    # The stand-in's shear is 0.5 m2/s2 on every face: 0.6125 Pa with the air's density.
+    assert result["friction"]["max_pa"] == pytest.approx(0.5 * 1.225, rel=1e-4)
+    probe = np.frombuffer((out / "probe.bin").read_bytes(), dtype="<f4").reshape(-1, 3)
+    assert probe[:, 2] == pytest.approx(0.5 * 1.225, rel=1e-5)
+
+
+def test_a_solve_with_no_sampled_air_still_ends_with_none(tmp_path, write_job, solver_dir, stand_in, cubes):
+    """The air is the slice's extra: without it the forces still stand, the cells all say no air and there is no line."""
+    stand_in(cloud=False)
+    job, out = a_solve(tmp_path, write_job, solver_dir)
+    result = engine.solve(job, out)
+    check(result, ["body"])
+    assert np.isnan(air_file.read((out / "air.bin").read_bytes()).speed).all()
+    assert result["lines"] == {"count": 0, "points": 0}
+    assert "no air" in (out / "run.log").read_text()
+
+
+@pytest.mark.real_grid
+def test_out_at_the_largest_grid_stays_under_12_mb(tmp_path, write_job, solver_dir, stand_in, cubes):
+    stand_in()
+    job, out = a_solve(tmp_path, write_job, solver_dir, mesh="fine")
+    result = engine.solve(job, out)
+    # The largest grid: one side at its most (160 long, or 80 across), the cells as small as that allows.
+    n = result["air"]["n"]
+    assert max(n) <= 160 and (n[0] == 160 or 80 in n[1:]) and math.prod(n) > 400_000
+    total = sum(p.stat().st_size for p in out.iterdir())
+    assert total < 12 * 2**20

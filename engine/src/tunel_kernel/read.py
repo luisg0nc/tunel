@@ -222,3 +222,89 @@ def yplus(folder: Path, patches: re.Pattern[str]) -> dict[str, float] | None:
         mean = sum(float(row[place["average"]]) for row in rows) / len(rows)
         return {"min": least, "mean": mean, "max": most}
     return None
+
+
+# The cloud of the air -------------------------------------------------------------------------------------------------
+
+#: The fields sampled at the cloud, in the order the case names them, with their components.
+CLOUD_FIELDS = (("p", 1), ("U", 3))
+
+
+def _cloud_times(folder: Path) -> list[Path]:
+    """Every time folder under `folder`, at any depth (the writer may put a region's folder first), newest last."""
+    found = []
+    for path in Path(folder).rglob("*") if Path(folder).is_dir() else []:
+        if path.is_dir() and _NUMBER.match(path.name) and any(p.is_file() for p in path.iterdir()):
+            found.append((float(path.name), str(path), path))
+    return [path for *_, path in sorted(found)]
+
+
+def _cloud_columns(path: Path, header: list[str], count: int) -> dict[str, list[int]]:
+    """Where each field's columns are in one file: by the names of its header where they are there, else by their
+    count and the fields named in the file's name."""
+    if len(header) == count and header[:3] == ["x", "y", "z"]:
+        columns: dict[str, list[int]] = {}
+        for name, size in CLOUD_FIELDS:
+            wanted = [name] if size == 1 else [f"{name}_{axis}" for axis in "xyz"]
+            if all(w in header for w in wanted):
+                columns[name] = [header.index(w) for w in wanted]
+        if columns:
+            return columns
+    named = [word for word in re.split(r"[_.\-]", path.stem) if word in dict(CLOUD_FIELDS)]
+    by_size = {size: name for name, size in CLOUD_FIELDS}
+    if count - 3 in by_size and (not named or named == [by_size[count - 3]]):
+        return {by_size[count - 3]: list(range(3, count))}
+    order = named if sorted(named) == sorted(dict(CLOUD_FIELDS)) else [name for name, _ in CLOUD_FIELDS]
+    if count == 3 + sum(dict(CLOUD_FIELDS).values()):
+        columns, at = {}, 3
+        for name in order:
+            size = dict(CLOUD_FIELDS)[name]
+            columns[name] = list(range(at, at + size))
+            at += size
+        return columns
+    raise ValueError(f"{path.name} has {count} columns, which are not the cloud's")
+
+
+def _cloud_file(path: Path) -> tuple[list[str], np.ndarray]:
+    header: list[str] = []
+    rows: list[str] = []
+    for line in path.read_text(errors="replace").splitlines():
+        if line.startswith("#"):
+            words = line[1:].split()
+            if words[:3] == ["x", "y", "z"]:
+                header = words
+        elif line.strip():
+            rows.append(line)
+    if not rows:
+        return header, np.zeros((0, len(header) or 4))
+    table = np.loadtxt(rows, ndmin=2)
+    return header, table
+
+
+def cloud(folder: Path, grid) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The velocity and pressure at each of `grid`'s points, from the cloud the solver sampled at its newest time. A point
+    is put back in its cell by its coordinates, whatever the order of the rows. A point the solver did not answer (it
+    is in no cell of the mesh: inside a part, under the ground) or answered with no finite value has no air, and NaN."""
+    times = _cloud_times(folder)
+    if not times:
+        raise ValueError(f"no sampled cloud under {Path(folder).name}")
+    count = grid.count()
+    values = {"U": np.full((count, 3), np.nan), "p": np.full(count, np.nan)}
+    found = set()
+    for path in sorted(p for p in times[-1].iterdir() if p.is_file()):
+        header, table = _cloud_file(path)
+        if not len(table):
+            continue
+        columns = _cloud_columns(path, header, table.shape[1])
+        cells = grid.index_of(table[:, :3])
+        on = cells >= 0
+        for name, where in columns.items():
+            data = table[on][:, where]
+            values[name][cells[on]] = data if name == "U" else data[:, 0]
+            found.add(name)
+    if found != set(dict(CLOUD_FIELDS)):
+        raise ValueError(f"the sampled cloud has {', '.join(sorted(found)) or 'no field'}, not p and U")
+    has_air = np.isfinite(values["U"]).all(axis=1) & np.isfinite(values["p"])
+    values["U"][~has_air] = np.nan
+    values["p"][~has_air] = np.nan
+    return values["U"], values["p"], has_air

@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from . import ENGINE, PROTOCOL, VERSION, case, events, flavour, glb, logs, read, results, run, surface
+from . import ENGINE, PROTOCOL, VERSION, air, case, events, flavour, glb, lines, logs, read, results, run, surface
 from .events import STAGES, EngineError, emit, failed
 from .job import Job
 from .job import read as read_job
@@ -78,9 +78,9 @@ def _skin_files(folder: Path, name: str) -> list[Path]:
     return []
 
 
-def _skin(work: Path, item_id: str, name: str, speed: float) -> tuple[glb.Skin, tuple[float, float]]:
-    """The item's skin with the pressure coefficient at each point, and the least and most coefficient as the solver
-    wrote them, before they are spread to the points."""
+def _skin(work: Path, item_id: str, name: str, speed: float, density: float) -> tuple[glb.Skin, tuple[float, float]]:
+    """The item's skin with the pressure coefficient and the wall shear stress (Pa) at each point, and the least and
+    most coefficient as the solver wrote them, before they are spread to the points."""
     files = _skin_files(work / "postProcessing" / "skin", name)
     if not files:
         raise EngineError("crash", f"The solver wrote no pressure on the skin of {item_id}.", "read")
@@ -92,8 +92,30 @@ def _skin(work: Path, item_id: str, name: str, speed: float) -> tuple[glb.Skin, 
         raise EngineError("crash", f"The solver wrote no pressure on the skin of {item_id}.", "read")
     # The solver's pressure is over density and 0 far away, so this is the pressure coefficient.
     written = fields["p"] / (0.5 * speed**2)
-    cp = glb.at_points(points, triangles, written) if len(written) == len(triangles) and len(triangles) != len(points) else written
-    return glb.Skin(item_id, points * 1000, triangles, cp), (float(written.min()), float(written.max()))
+    per_face = len(written) == len(triangles) and len(triangles) != len(points)
+    cp = glb.at_points(points, triangles, written) if per_face else written
+    # The wall shear stress of incompressible flow is over density too: its size with the density is in Pa.
+    shear = None
+    stress = fields.get("wallShearStress")
+    if stress is not None and stress.ndim == 2 and stress.shape[1] == 3:
+        size = np.linalg.norm(stress, axis=1) * density
+        if len(size) == len(triangles) and len(triangles) != len(points):
+            shear = glb.at_points(points, triangles, size)
+        elif len(size) == len(points):
+            shear = size
+    return glb.Skin(item_id, points * 1000, triangles, cp, shear), (float(written.min()), float(written.max()))
+
+
+def _air(post: Path, made: case.Case, log: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The sampled air, or, where the solver left none that can be read, no air anywhere: never a value made up. The
+    forces stand without it, so it fails no solve; `run.log` says why."""
+    try:
+        return read.cloud(post / "air", made.grid)
+    except (OSError, ValueError) as error:
+        with open(log, "a") as told:
+            told.write(f"\n== tunel: no air was sampled, so the cut and the flow lines are empty: {error}\n")
+        count = made.grid.count()
+        return np.full((count, 3), np.nan), np.full(count, np.nan), np.zeros(count, dtype=bool)
 
 
 def solve(job: Job, out: Path) -> dict[str, Any]:
@@ -189,14 +211,22 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
             raise EngineError("crash", f"The solver's forces cannot be read: {error}", "read") from None
         drag_axis = np.asarray(job.wind.direction)
         word, moved = results.settled(progress.residuals, whole["force"] @ drag_axis)
-        drawn = [_skin(made.folder, s.id, name, job.wind.speed_ms) for s, name in zip(surfaces, made.names)]
-        skins = [skin for skin, _ in drawn]
+        drawn = [_skin(made.folder, s.id, name, job.wind.speed_ms, job.air.density) for s, name in zip(surfaces, made.names)]
+        # One vertex order for flow.glb, friction.glb, the skin of lines.glb and probe.bin, small whatever the mesher made.
+        skins = glb.coarser([skin for skin, _ in drawn])
         cp_low = min(low for _, (low, _) in drawn)
         cp_high = max(high for _, (_, high) in drawn)
 
         def entry(found: dict[str, np.ndarray], near: np.ndarray) -> dict[str, Any]:
             force, moment = results.mean_of_last(found["force"]), results.mean_of_last(found["moment"])
             return results.force_entry(job, force, moment, made.centre, near, area)
+
+        U, p, has_air = _air(post, made, log)
+        air_told = air.write(made.grid, U, p, has_air, job, out / "air.bin")
+        traced = lines.trace(made.grid, U, has_air, job, surfaces)
+        glb.write_lines(skins, traced, lines.speeds(made.grid, U, has_air, traced), air_told["speed_max_ms"], results.RAMP, out)
+        max_pa = glb.write_friction(skins, results.RAMP, out)
+        (out / "probe.bin").write_bytes(results.probe(skins, job))
 
         middles = [(s.box[0] + s.box[1]) / 2 for s in surfaces]
         everything = (np.min([s.box[0] for s in surfaces], axis=0) + np.max([s.box[1] for s in surfaces], axis=0)) / 2
@@ -216,6 +246,9 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
             cp=(cp_low, cp_high),
             seconds=seconds,
             versions={"solver": solver.version, "gmsh": surface.gmsh_version()},
+            friction=max_pa,
+            air=air_told,
+            lines=(len(traced), sum(len(line) for line in traced)),
         )
         glb.write(skins, cp_low, 1.0, results.RAMP, out)
         (out / "result.json").write_text(json.dumps(result, allow_nan=False))

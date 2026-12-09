@@ -131,12 +131,41 @@
     "#fee838"
   ],
   "seconds": {
-    "surface": 0.0,
+    "surface": 0.2,
     "mesh": 0.0,
-    "solve": 0.0
+    "solve": 1.1
   },
   "versions": {
     "solver": "v2606",
     "gmsh": "4.15.2"
+  },
+  "friction": {
+    "max_pa": 0.6125
+  },
+  "air": {
+    "n": [
+      96,
+      44,
+      25
+    ],
+    "box_mm": {
+      "min": [
+        -1200.0,
+        -408.333,
+        -3.04466
+      ],
+      "max": [
+        800.0,
+        508.333,
+        517.789
+      ]
+    },
+    "speed_max_ms": 27.8,
+    "cp_min": -0.1,
+    "cp_max": 0.499414
+  },
+  "lines": {
+    "count": 120,
+    "points": 4179
   }
 }
