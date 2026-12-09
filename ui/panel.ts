@@ -4,6 +4,7 @@
 // an item moves. In Compare each side draws its own build and says nothing of the project as it is now.
 
 import type { UiHost, ViewContext } from '@molda/sdk/ui'
+import type { FlowChanges, FlowSide } from '../main/diff'
 import type { Forces } from '../main/protocol'
 import type { FlowShown } from '../main/window'
 import { aheadWords, figure, groundWords, kmh, liftWords, SIDE_WORDS, signed } from '../main/words'
@@ -61,6 +62,15 @@ const CSS = `
   font-weight: 600;
   border-bottom: 0;
 }
+.tunel-result td.tunel-differs {
+  font-weight: 700;
+  color: var(--ink);
+}
+.tunel-result td.tunel-gone {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 400;
+}
 .tunel-actions {
   display: flex;
   flex-wrap: wrap;
@@ -76,6 +86,18 @@ const HEAD = ['', 'Drag', 'Lift or downforce', `Side (${SIDE_WORDS})`, 'Cd', 'Cl
 function rowOf(name: string, f: Forces): string[] {
   const { word, n } = liftWords(f.lift_n)
   return [name, `${figure(f.drag_n)} N`, `${word} ${figure(n)} N`, `${signed(f.side_n)} N`, figure(f.cd), figure(f.cl)]
+}
+
+const isSide = (value: unknown): value is FlowSide => {
+  const side = value as Partial<FlowSide> | null | undefined
+  return typeof side?.number === 'number' && typeof side.forces?.total === 'object' && side.forces.total !== null && typeof side.forces.items === 'object' && side.forces.items !== null
+}
+
+/** In Compare, both sides' forces, this side's as `mine` and the other's as `other`; null where `diff` gave none to read. */
+function sidesOf(compare: ViewContext['compare']): { mine: FlowSide; other: FlowSide } | null {
+  const data = compare?.data as Partial<FlowChanges> | null | undefined
+  if (!compare || !isSide(data?.from) || !isSide(data.to)) return null
+  return compare.side === 'from' ? { mine: data.from, other: data.to } : { mine: data.to, other: data.from }
 }
 
 /** The conditions the study was solved in, as "name" and "value". */
@@ -121,6 +143,9 @@ function mount(host: UiHost, el: HTMLElement, ctx: ViewContext): () => void {
     return row
   }
 
+  /** The sides of Compare, as `diff` told them, or none. */
+  const sides = sidesOf(ctx.compare)
+
   function forces(drawn: Drawn): HTMLElement {
     const { items, total } = drawn.result.forces
     const grid = make('table')
@@ -130,11 +155,31 @@ function mount(host: UiHost, el: HTMLElement, ctx: ViewContext): () => void {
     top.append(head)
     grid.append(top)
     const rows = make('tbody')
-    for (const cells of [...Object.entries(items).map(([id, f]) => rowOf(id, f)), rowOf('All', total)]) {
+    const others = sides?.other.forces
+    const mineNumber = sides?.mine.number
+    const draw = (id: string, f: Forces, against: Forces | undefined): void => {
+      const cells = rowOf(id, f)
+      const was = against ? rowOf(id, against) : null
       const row = make('tr')
-      for (const cell of cells) row.append(make('td', cell))
+      // An item the other side has not is said in its name; the figures of a row with nothing to be set against stay plain.
+      if (others && !against && id !== 'All') cells[0] = `${id} (not in #${sides!.other.number})`
+      cells.forEach((cell, at) => row.append(make('td', cell, was && at > 0 && was[at] !== cell ? 'tunel-differs' : '')))
       rows.append(row)
     }
+    for (const [id, f] of Object.entries(items)) draw(id, f, others?.items[id])
+    // An item that only the other side has: a row that says so, so that the two tables list the same items.
+    if (others && sides) {
+      for (const id of Object.keys(others.items)) {
+        if (items[id]) continue
+        const row = make('tr')
+        row.append(make('td', id))
+        const gone = make('td', `not in #${mineNumber}`, 'tunel-gone')
+        gone.colSpan = HEAD.length - 1
+        row.append(gone)
+        rows.append(row)
+      }
+    }
+    draw('All', total, others?.total)
     grid.append(rows)
     return grid
   }
@@ -154,6 +199,7 @@ function mount(host: UiHost, el: HTMLElement, ctx: ViewContext): () => void {
       ...(stale === null ? [] : [make('p', `Out of date: ${stale}.`, 'tunel-stale'), again()]),
       list,
       forces(drawn),
+      ...(sides ? [make('p', `In bold: what differs from #${sides.other.number}.`, 'tunel-quiet')] : []),
       ...(drawn.dropped > 0 ? [make('p', `${drawn.dropped} more item${drawn.dropped === 1 ? ' is' : 's are'} in the build, not listed here.`, 'tunel-quiet')] : []),
       ...drawn.trust.map((line) => make('p', line, 'tunel-quiet'))
     )

@@ -12,6 +12,7 @@ import type { Alternate, BuildAnswer, BuildContext, BuildProblem, Description, I
 import { z } from 'zod'
 import { CASES } from './cases'
 import type { TunelCtx } from './context'
+import { flowDiff } from './diff'
 import { EngineFailed } from './engine'
 import { framesOf, buildsOf, dataOf, solvedOf, staleOf } from './solved'
 import { type Stand, standOf } from './frames'
@@ -251,7 +252,8 @@ export function flowKind(ctx: TunelCtx): KindDef {
     build: (item, context) => build(ctx, item, context),
     // What a study draws is named by the items, in every build of it.
     lasting: (rest) => ITEM_ID.test(rest),
-    describe: (ref, item, { project }) => describeRef(ctx, ref, item, project)
+    describe: (ref, item, { project }) => describeRef(ctx, ref, item, project),
+    diff: (_item, from, to) => flowDiff(from, to)
   }
 }
 

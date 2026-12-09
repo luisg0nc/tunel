@@ -176,6 +176,48 @@ describe('the Result panel', () => {
     expect(rig.listening()).toBe(0)
   })
 
+  describe('in Compare, against the other side', () => {
+    const forces = KEPT_RESULT.forces
+    const side = (number: number, items: Record<string, typeof forces.total>, total = forces.total) => ({ number, settled: 'settled', mesh: 'normal', forces: { total, items } })
+    const body = forces.items.body!
+    const wing = forces.items.wing!
+    const less = { ...body, drag_n: body.drag_n - 10, cd: (body.drag_n - 10) / 873 }
+
+    // The side drawn is the one the main side answers for its build, as `study` does: the same forces `diff` kept.
+    async function compared(from: ReturnType<typeof side>, to: ReturnType<typeof side>, mine: 'to' | 'back' = 'to') {
+      const own = mine === 'to' ? to : from
+      const rig = uiRig()
+      rig.shown = shown(own.number, {}, { ...KEPT_RESULT, forces: own.forces })
+      const [here, other] = mine === 'to' ? (['to', from.number] as const) : (['from', to.number] as const)
+      const view = viewContext(own.number, { side: here, other, data: { from, to } } as never)
+      return mounted(rig, view)
+    }
+    const bold = (el: HTMLElement): string[] => [...el.querySelectorAll('.tunel-differs')].map((cell) => cell.textContent ?? '')
+
+    it('sets in bold the figures that differ from the other side, and says so', async () => {
+      const { el } = await compared(side(2, { body, wing }), side(3, { body: less, wing }))
+      // The body's drag, and the coefficient that goes with it: the totals are the same here, and so is all else.
+      expect(bold(el)).toEqual(['240 N', '0.275'])
+      expect(words(el)).toContain('In bold: what differs from #2.')
+    })
+
+    it('says an item the other side has not as "not in #n", and an item only the other has as a row that says so', async () => {
+      const { el } = await compared(side(2, { body }), side(3, { body, wing }))
+      expect(table(el).map((row) => row[0])).toEqual(['', 'body', 'wing (not in #2)', 'All'])
+      const other = await compared(side(2, { body, wing }), side(3, { body }))
+      const rows = table(other.el)
+      expect(rows.map((row) => row[0])).toEqual(['', 'body', 'wing', 'All'])
+      expect(rows[2]).toEqual(['wing', 'not in #3'])
+    })
+
+    it('draws a side whose data it cannot read as it draws any build, with no bold', async () => {
+      const view = viewContext(3, { side: 'to', other: 2, data: { from: 1 } } as never)
+      const { el } = await mounted(uiRig(), view)
+      expect(bold(el)).toEqual([])
+      expect(words(el)).not.toContain('In bold')
+    })
+  })
+
   it('lets go of everything it listened to, and empties itself, when it is unmounted', async () => {
     const { el, unmount, rig } = await mounted()
     expect(rig.listening()).toBeGreaterThan(0)
