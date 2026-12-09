@@ -56,10 +56,11 @@ def _clean(environ: Mapping[str, str]) -> dict[str, str]:
 
 def _sourced(folder: Path, environ: Mapping[str, str]) -> dict[str, str] | None:
     """The environment after sourcing the install's bashrc. Its exit status says nothing: many end on a test that
-    failed. None where bash cannot run it."""
+    failed. None where bash cannot run it. It is sourced with no arguments: ESI's hands its own on to its setup, which
+    takes each as a setting or a file to read, and `.` with none gives it the shell's, which would be its own path."""
     try:
         done = subprocess.run(
-            ["bash", "--noprofile", "--norc", "-c", '. "$1" >/dev/null 2>&1; env -0', "bash", str(folder / "etc" / "bashrc")],
+            ["bash", "--noprofile", "--norc", "-c", 'f=$1; shift; . "$f" >/dev/null 2>&1; env -0', "bash", str(folder / "etc" / "bashrc")],
             cwd=folder,
             env=_clean(environ),
             stdin=subprocess.DEVNULL,

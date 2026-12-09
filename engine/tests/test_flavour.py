@@ -101,3 +101,13 @@ def test_another_install_s_variables_do_not_reach_the_one_sourced(tmp_path):
     (folder / "etc" / "bashrc").write_text((folder / "etc" / "bashrc").read_text() + 'export SAW_OLD="$FOAM_OLD"\n')
     found = flavour.find(str(folder), environ(tmp_path, FOAM_OLD="yes"), known=())
     assert found.env["SAW_OLD"] == ""
+
+
+def test_the_bashrc_is_sourced_with_no_arguments(tmp_path):
+    """ESI's `etc/bashrc` hands its arguments on to its setup, which reads each as a setting or a file to source: given
+    its own path, it sourced itself until bash ran out of stack. So it is sourced with none."""
+    folder = an_install(tmp_path / "esi", exports=ESI)
+    bashrc = folder / "etc" / "bashrc"
+    bashrc.write_text('if [ "$#" -ne 0 ]; then echo "asked to read $*" >&2; return 1; fi\n' + bashrc.read_text())
+    found = flavour.find(str(folder), environ(tmp_path), known=())
+    assert found is not None and found.usable and found.api == 2606
