@@ -17,7 +17,16 @@ from .events import EngineError
 Vec3 = tuple[float, float, float]
 
 MESHES = ("quick", "normal", "fine")
+TYPES = ("outside", "through")
 MOST_ITEMS = 16
+#: Of a through study: the inlets and the outlets, each 1 to this many, a name of 1 to `NAME_LONGEST` characters,
+#: and 1 to `MOST_FACES` faces to an opening.
+MOST_OPENINGS = 8
+NAME_LONGEST = 40
+MOST_FACES = 32
+#: The keys of one kind of study that the other has none of.
+OUTSIDE_ONLY = ("wind", "up", "ground", "reference")
+THROUGH_ONLY = ("openings",)
 #: Mach 0.3 in air at 20 °C. Past it the air compresses, which the solver here does not model.
 MACH_LIMIT_MS = 0.3 * 343.0
 #: How far from 1 the length of a unit vector may be.
@@ -66,23 +75,69 @@ class Reference:
     length_mm: float | None
 
 
+@dataclass(frozen=True)
+class Face:
+    """One face of the body an opening is made of, as torno answers it: in the item's millimetres."""
+
+    ref: str
+    #: mm².
+    area: float
+    #: Of a plane, the centre of its area; of any other face, a point on it.
+    centre: Vec3
+    #: The outward unit normal of a plane, else None.
+    normal: Vec3 | None
+    #: The lowest and highest corner of a face that is no plane, else None.
+    box: tuple[Vec3, Vec3] | None
+
+
+@dataclass(frozen=True)
+class Opening:
+    """An inlet or an outlet of a through study: exactly one of its three numbers is given."""
+
+    name: str
+    #: `inlet` or `outlet`.
+    kind: str
+    #: At an inlet, the speed the air comes in at, along the inward normal.
+    speed_ms: float | None
+    #: Into the air at an inlet, out of it at an outlet.
+    flow_m3s: float | None
+    #: Gauge: the total pressure at an inlet, the static one at an outlet.
+    pressure_pa: float | None
+    faces: tuple[Face, ...]
+
+
 @dataclass(frozen=True, eq=False)
 class Job:
     type: str
     items: tuple[Item, ...]
-    wind: Wind
-    up: Vec3
+    #: None in a through study, as are `up`, `ground` and `reference`.
+    wind: Wind | None
+    up: Vec3 | None
     #: None for free air.
     ground: Ground | None
     air: Air
     mesh: str
-    reference: Reference
+    reference: Reference | None
     threads: int
     run_s: float
     #: None: the engine looks for the install itself.
     solver_dir: str | None
     #: The folder the case is made in, under the toolkit's cache: an absolute path.
     work_dir: Path
+    #: A through study's inlets and outlets, in the job's order; none in an outside one.
+    openings: tuple[Opening, ...] = ()
+
+    @property
+    def through(self) -> bool:
+        return self.type == "through"
+
+    @property
+    def inlets(self) -> tuple[Opening, ...]:
+        return tuple(o for o in self.openings if o.kind == "inlet")
+
+    @property
+    def outlets(self) -> tuple[Opening, ...]:
+        return tuple(o for o in self.openings if o.kind == "outlet")
 
 
 def _bad(message: str) -> EngineError:
@@ -137,6 +192,17 @@ class _Reader:
         if not isinstance(value, str) or not value:
             raise _bad(f"job.json: {self.name(key)} is not a word")
         return value
+
+    def three(self, key: str) -> Vec3:
+        value = self.get(key)
+        if (
+            not isinstance(value, list)
+            or len(value) != 3
+            or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in value)
+        ):
+            raise _bad(f"job.json: {self.name(key)} is not three numbers")
+        x, y, z = (float(v) for v in value)
+        return (x, y, z)
 
     def unit(self, key: str) -> Vec3:
         value = self.get(key)
@@ -207,41 +273,140 @@ def read(path: Path) -> Job:
     job = _Reader(raw, "")
     if job.get("protocol") != PROTOCOL:
         raise _bad(f"job.json: protocol is {job.get('protocol')!r}, and this engine speaks {PROTOCOL}")
-    if job.get("type") != "outside":
-        raise _bad(f"job.json: type is {job.get('type')!r}, and only outside flow is built in this version")
+    kind = job.get("type")
+    if kind not in TYPES:
+        raise _bad(f"job.json: type is {kind!r}, and it is outside or through")
     mesh = job.get("mesh")
     if mesh not in MESHES:
         raise _bad(f"job.json: mesh is {mesh!r}, and it is quick, normal or fine")
+    others = THROUGH_ONLY if kind == "outside" else OUTSIDE_ONLY
+    for key in others:
+        if key in job.value:
+            raise _bad(f"job.json: {key} is not a key of a study of type {kind}")
+    return _outside(job, mesh) if kind == "outside" else _through(job, mesh)
 
+
+def _common(job: _Reader) -> dict[str, Any]:
+    """What both kinds of study have, beside the items, the mesh and their own keys."""
+    air = job.object("air")
+    solver_dir = job.text("solver_dir", nullable=True)
+    work_dir = job.text("work_dir")
+    if not Path(work_dir).is_absolute():
+        raise _bad(f"job.json: work_dir is {work_dir!r}, which is no absolute folder")
+    return {
+        "air": Air(air.number("density", above=0), air.number("viscosity", above=0)),
+        "threads": job.whole("threads", at_least=1),
+        "run_s": job.number("run_s", above=0),
+        "solver_dir": solver_dir,
+        "work_dir": Path(work_dir),
+    }
+
+
+def _too_fast(speed_ms: float, what: str) -> None:
+    if speed_ms > MACH_LIMIT_MS:
+        raise EngineError(
+            "mach",
+            f"{what} is {speed_ms:g} m/s, past Mach 0.3 ({MACH_LIMIT_MS:.0f} m/s): tunel solves only air that does not compress.",
+            AT,
+        )
+
+
+def _outside(job: _Reader, mesh: str) -> Job:
     items = _items(job)
     windy = job.object("wind")
     wind = Wind(windy.number("speed_ms", above=0), windy.unit("direction"), windy.unit("ahead"))
     up = job.unit("up")
     ground = _ground(job)
-    air = job.object("air")
     reference = job.object("reference")
-    solver_dir = job.text("solver_dir", nullable=True)
-    work_dir = job.text("work_dir")
-    if not Path(work_dir).is_absolute():
-        raise _bad(f"job.json: work_dir is {work_dir!r}, which is no absolute folder")
     read_job = Job(
         type="outside",
         items=items,
         wind=wind,
         up=up,
         ground=ground,
-        air=Air(air.number("density", above=0), air.number("viscosity", above=0)),
         mesh=mesh,
         reference=Reference(reference.number("area_mm2", above=0, nullable=True), reference.number("length_mm", above=0, nullable=True)),
-        threads=job.whole("threads", at_least=1),
-        run_s=job.number("run_s", above=0),
-        solver_dir=solver_dir,
-        work_dir=Path(work_dir),
+        **_common(job),
     )
-    if wind.speed_ms > MACH_LIMIT_MS:
-        raise EngineError(
-            "mach",
-            f"The wind is {wind.speed_ms:g} m/s, past Mach 0.3 ({MACH_LIMIT_MS:.0f} m/s): tunel solves only air that does not compress.",
-            AT,
-        )
+    _too_fast(wind.speed_ms, "The wind")
     return read_job
+
+
+def _face(reader: _Reader) -> Face:
+    ref = reader.text("ref")
+    area = reader.number("area", above=0)
+    centre = reader.three("centre")
+    normal = None if reader.get("normal") is None else reader.unit("normal")
+    box = None
+    if normal is None:
+        boxed = reader.object("box")
+        low, high = boxed.three("min"), boxed.three("max")
+        if any(a > b for a, b in zip(low, high)):
+            raise _bad(f"job.json: {boxed.path}.min is above its max")
+        box = (low, high)
+    return Face(ref, area, centre, normal, box)
+
+
+def _opening(reader: _Reader) -> Opening:
+    name = reader.get("name")
+    if not isinstance(name, str) or not 1 <= len(name) <= NAME_LONGEST:
+        raise _bad(f"job.json: {reader.name('name')} is not a name of 1 to {NAME_LONGEST} characters")
+    kind = reader.get("kind")
+    if kind not in ("inlet", "outlet"):
+        raise _bad(f"job.json: {reader.name('kind')} is {kind!r}, and it is inlet or outlet")
+    speed = reader.number("speed_ms", above=0, nullable=True)
+    flow = reader.number("flow_m3s", above=0, nullable=True)
+    pressure = reader.number("pressure_pa", nullable=True)
+    given = [key for key, value in (("speed_ms", speed), ("flow_m3s", flow), ("pressure_pa", pressure)) if value is not None]
+    if kind == "outlet" and speed is not None:
+        raise _bad(f"job.json: {reader.name('speed_ms')} is given, and an outlet gives a pressure or a flow")
+    if len(given) != 1:
+        which = "speed_ms, flow_m3s or pressure_pa" if kind == "inlet" else "pressure_pa or flow_m3s"
+        raise _bad(f"job.json: {reader.path} gives {len(given)} of {which}, and an {kind} gives exactly one")
+    faces = reader.get("faces")
+    if not isinstance(faces, list) or not 1 <= len(faces) <= MOST_FACES:
+        count = len(faces) if isinstance(faces, list) else "no list of"
+        raise _bad(f"job.json: {reader.name('faces')} has {count} faces, and an opening has 1 to {MOST_FACES}")
+    read_faces = tuple(_face(_Reader(raw, f"{reader.name('faces')}[{i}]")) for i, raw in enumerate(faces))
+    if speed is not None:
+        _too_fast(speed, f"The air at {name}")
+    return Opening(name, kind, speed, flow, pressure, read_faces)
+
+
+def _through(job: _Reader, mesh: str) -> Job:
+    items = _items(job)
+    if len(items) != 1:
+        raise _bad(f"job.json: items has {len(items)} items, and a study of flow through has one")
+    if not np.allclose(items[0].matrix, np.eye(4), atol=RIGID_SLACK):
+        raise _bad("job.json: items[0].matrix is not the identity, and a study of flow through is in the item's own frame")
+    raw = job.get("openings")
+    if not isinstance(raw, list):
+        raise _bad("job.json: openings is not a list")
+    openings = tuple(_opening(_Reader(value, f"openings[{i}]")) for i, value in enumerate(raw))
+    for kind in ("inlet", "outlet"):
+        count = sum(o.kind == kind for o in openings)
+        if not 1 <= count <= MOST_OPENINGS:
+            raise _bad(f"job.json: openings has {count} {kind}s, and a study has 1 to {MOST_OPENINGS}")
+    names: set[str] = set()
+    refs: dict[str, str] = {}
+    for i, opening in enumerate(openings):
+        if opening.name in names:
+            raise _bad(f"job.json: openings[{i}].name is {opening.name}, which an opening before it has")
+        names.add(opening.name)
+        for face in opening.faces:
+            if face.ref in refs:
+                raise _bad(f"job.json: {face.ref} is a face of both {refs[face.ref]} and {opening.name}")
+            refs[face.ref] = opening.name
+    if all(o.pressure_pa is None for o in openings):
+        raise _bad("job.json: no opening gives a pressure. At least one opening must give a pressure.")
+    return Job(
+        type="through",
+        items=items,
+        wind=None,
+        up=None,
+        ground=None,
+        mesh=mesh,
+        reference=None,
+        openings=openings,
+        **_common(job),
+    )

@@ -73,3 +73,28 @@ def write_job(tmp_path):
         return path
 
     return write
+
+
+def a_through_job(**changes):
+    """A through job that reads: a straight box duct along x, 200 mm long and 40 mm square, in at x = 0 and out at x =
+    200 mm."""
+    job = {
+        "protocol": 1,
+        "type": "through",
+        "items": [{"id": "duct", "step": "/abs/duct.step", "matrix": list(IDENTITY)}],
+        "air": {"density": 1.225, "viscosity": 1.5e-5},
+        "mesh": "quick",
+        "threads": 2,
+        "run_s": 14100,
+        "solver_dir": None,
+        "work_dir": "/work/cache/tunel/solves",
+        "openings": [
+            {"name": "in", "kind": "inlet", "speed_ms": 6, "flow_m3s": None, "pressure_pa": None,
+             "faces": [{"ref": "duct/air/F1", "area": 1600, "centre": [0, 20, 20], "normal": [-1, 0, 0]}]},
+            {"name": "out", "kind": "outlet", "speed_ms": None, "flow_m3s": None, "pressure_pa": 0,
+             "faces": [{"ref": "duct/air/F2", "area": 1600, "centre": [200, 20, 20], "normal": [1, 0, 0]}]},
+        ],
+    }
+    job = copy.deepcopy(job)
+    job.update(copy.deepcopy(changes))
+    return job

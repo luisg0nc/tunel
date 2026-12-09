@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -51,6 +51,8 @@ class Surface:
     closed: bool
     #: Its lowest and highest corner.
     box: tuple[np.ndarray, np.ndarray]
+    #: Of each triangle, the face of the STEP it is of (gmsh's tag of that surface), where it is known.
+    faces: np.ndarray | None = None
 
 
 Surfaces = tuple[Surface, ...]
@@ -105,6 +107,12 @@ def geo_text(step: str) -> str:
 
 def read_msh(path: Path) -> tuple[np.ndarray, np.ndarray]:
     """The points and the 3-node triangles of a ``.msh`` 4.1 in ASCII. Points no triangle uses are left out."""
+    points, triangles, _ = read_msh_faces(path)
+    return points, triangles
+
+
+def read_msh_faces(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """As `read_msh`, with the tag of the surface each triangle is of: one tag to a face of the STEP."""
     blocks: dict[str, list[str]] = {}
     name = None
     for line in Path(path).read_text(errors="replace").splitlines():
@@ -127,14 +135,16 @@ def read_msh(path: Path) -> tuple[np.ndarray, np.ndarray]:
         coordinates.extend(next(lines) for _ in range(count))
 
     triangles: list[list[int]] = []
+    faces: list[int] = []
     lines = iter(blocks.get("Elements", [])[1:])
     for header in lines:
-        _, _, kind, count = (int(value) for value in header.split())
+        _, tag, kind, count = (int(value) for value in header.split())
         rows = [next(lines) for _ in range(count)]
         if kind == TRIANGLE:
             triangles.extend([int(value) for value in row.split()[1:4]] for row in rows)
+            faces.extend([tag] * count)
     if not triangles:
-        return np.empty((0, 3)), np.empty((0, 3), dtype=np.int64)
+        return np.empty((0, 3)), np.empty((0, 3), dtype=np.int64), np.empty(0, dtype=np.int64)
     points = np.array([line.split()[:3] for line in coordinates], dtype=float)
     place = np.full(max(tags) + 1, -1, dtype=np.int64)
     place[np.array(tags)] = np.arange(len(tags))
@@ -142,19 +152,20 @@ def read_msh(path: Path) -> tuple[np.ndarray, np.ndarray]:
     used = np.unique(of)
     renumbered = np.full(len(tags), -1, dtype=np.int64)
     renumbered[used] = np.arange(len(used))
-    return points[used], renumbered[of]
+    return points[used], renumbered[of], np.array(faces, dtype=np.int64)
 
 
-def _merged(points: np.ndarray, triangles: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """One point for points that are one, so that two faces that meet share their edge."""
+def _merged(points: np.ndarray, triangles: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """One point for points that are one, so that two faces that meet share their edge. Answers which triangles are
+    kept too."""
     if not len(points):
-        return points, triangles
+        return points, triangles, np.ones(len(triangles), dtype=bool)
     slack = 1e-7 * max(float(np.linalg.norm(points.max(axis=0) - points.min(axis=0))), 1e-12)
     _, first, inverse = np.unique(np.round(points / slack), axis=0, return_index=True, return_inverse=True)
     triangles = inverse.reshape(-1)[triangles]
     # A triangle two of whose corners became one has no area.
     keep = (triangles[:, 0] != triangles[:, 1]) & (triangles[:, 1] != triangles[:, 2]) & (triangles[:, 2] != triangles[:, 0])
-    return points[first], triangles[keep]
+    return points[first], triangles[keep], keep
 
 
 def _edges(triangles: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -205,20 +216,23 @@ def _turned_outward(points: np.ndarray, triangles: np.ndarray) -> np.ndarray:
     return triangles
 
 
-def made(item_id: str, points_mm: np.ndarray, triangles: np.ndarray, matrix: np.ndarray) -> Surface:
-    """A surface of an item's triangles in its own millimetres, put by `matrix` into the first item's frame."""
-    points, triangles = _merged(np.asarray(points_mm, dtype=float), np.asarray(triangles, dtype=np.int64))
+def made(item_id: str, points_mm: np.ndarray, triangles: np.ndarray, matrix: np.ndarray, faces: np.ndarray | None = None) -> Surface:
+    """A surface of an item's triangles in its own millimetres, put by `matrix` into the first item's frame. `faces`
+    tags each triangle with the face of the STEP it is of."""
+    points, triangles, kept = _merged(np.asarray(points_mm, dtype=float), np.asarray(triangles, dtype=np.int64))
+    tags = None if faces is None else np.asarray(faces, dtype=np.int64)[kept]
     _, count = _edges(triangles) if len(triangles) else (None, np.array([0]))
     closed = bool(len(triangles)) and bool((count == 2).all())
     if closed:
         triangles = _turned_outward(points, triangles)
     placed = (points @ matrix[:3, :3].T + matrix[:3, 3]) / 1000
     box = (placed.min(axis=0), placed.max(axis=0)) if len(placed) else (np.zeros(3), np.zeros(3))
-    return Surface(item_id, placed, triangles, closed, box)
+    return Surface(item_id, placed, triangles, closed, box, tags)
 
 
-def tessellate(item_id: str, step: Path, work: Path, log: Path, limit_s: float) -> tuple[np.ndarray, np.ndarray]:
-    """The triangles gmsh makes of a STEP, in its millimetres. `work` keeps nothing of it."""
+def tessellate(item_id: str, step: Path, work: Path, log: Path, limit_s: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The triangles gmsh makes of a STEP, in its millimetres, and the face of the STEP each is of. `work` keeps nothing
+    of it."""
     work.mkdir(parents=True, exist_ok=True)
     copy, geo, msh = work / "item.step", work / "item.geo", work / "item.msh"
     try:
@@ -243,10 +257,10 @@ def tessellate(item_id: str, step: Path, work: Path, log: Path, limit_s: float) 
         except subprocess.TimeoutExpired:
             raise EngineError("timeout", f"gmsh did not make the surface of {item_id} in {limit_s:.0f} s.", AT) from None
         said = _last_words(done.stdout.decode(errors="replace"))
-        points, triangles = read_msh(msh) if done.returncode == 0 and msh.is_file() else (None, None)
+        points, triangles, faces = read_msh_faces(msh) if done.returncode == 0 and msh.is_file() else (None, None, None)
         if triangles is None or not len(triangles):
             raise EngineError("mesh", f"gmsh could not make a surface of {item_id}: {said or 'it made no triangle'}.", AT)
-        return points, triangles
+        return points, triangles, faces
     finally:
         for path in (copy, geo, msh):
             path.unlink(missing_ok=True)
@@ -256,8 +270,8 @@ def of(job: Job, work: Path, log: Path, limit_s: float) -> Surfaces:
     """Each item's skin, in the job's order."""
     found = []
     for i, item in enumerate(job.items):
-        points, triangles = tessellate(item.id, item.step, work / f"item{i}", log, limit_s)
-        found.append(made(item.id, points, triangles, item.matrix))
+        points, triangles, faces = tessellate(item.id, item.step, work / f"item{i}", log, limit_s)
+        found.append(made(item.id, points, triangles, item.matrix, faces))
     return tuple(found)
 
 
@@ -274,11 +288,19 @@ def safe_names(ids: Sequence[str]) -> list[str]:
     return names
 
 
-def write_stl(surfaces: Surfaces, path: Path, names: Sequence[str] | None = None) -> None:
-    """One ASCII STL, a solid to an item, named by its id made safe (or by `names`). Metres."""
+def write_stl(
+    surfaces: Surfaces, path: Path, names: Sequence[str] | None = None, regions: Mapping[str, np.ndarray] | None = None
+) -> None:
+    """One ASCII STL, a solid to an item, named by its id made safe (or by `names`). Metres. With `regions`, of the one
+    surface given, a solid to a region instead: its name, and the triangles it has."""
+    if regions is not None:
+        (whole,) = surfaces
+        pieces = [(name, whole.points, whole.triangles[np.asarray(indices, dtype=np.int64)]) for name, indices in regions.items()]
+    else:
+        pieces = [(name, s.points, s.triangles) for name, s in zip(names or safe_names([s.id for s in surfaces]), surfaces)]
     parts = []
-    for name, made_one in zip(names or safe_names([s.id for s in surfaces]), surfaces):
-        a, b, c = (made_one.points[made_one.triangles[:, i]] for i in range(3))
+    for name, points, triangles in pieces:
+        a, b, c = (points[triangles[:, i]] for i in range(3))
         normals = np.cross(b - a, c - a)
         lengths = np.linalg.norm(normals, axis=1, keepdims=True)
         normals = np.divide(normals, lengths, out=np.zeros_like(normals), where=lengths > 0)
