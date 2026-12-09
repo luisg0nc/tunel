@@ -71,6 +71,11 @@ const CSS = `
   color: var(--muted);
   font-weight: 400;
 }
+.tunel-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
 .tunel-actions {
   display: flex;
   flex-wrap: wrap;
@@ -127,6 +132,8 @@ function mount(host: UiHost, el: HTMLElement, ctx: ViewContext): () => void {
   const item = ctx.item.id
   /** What is on show, so that the same again leaves the panel, and the focus in it, alone. */
   let onShow = ''
+  /** Marks the switch of the view the host says is drawn; set by the switches when they are on show. */
+  let chosen: ((name: string | null) => void) | null = null
 
   function say(words: string): void {
     onShow = words
@@ -145,6 +152,40 @@ function mount(host: UiHost, el: HTMLElement, ctx: ViewContext): () => void {
 
   /** The sides of Compare, as `diff` told them, or none. */
   const sides = sidesOf(ctx.compare)
+
+  /** The choice of what the item's own view draws, which the person makes here: pressure, friction or flow lines. */
+  function views(drawn: Drawn): HTMLElement | null {
+    // Compare draws the main content on both sides, whatever is chosen.
+    if (ctx.compare || drawn.views.length === 0) return null
+    const group = make('div', '', 'tunel-views')
+    group.setAttribute('role', 'group')
+    group.setAttribute('aria-label', 'View')
+    const buttons = new Map<string | null, HTMLButtonElement>()
+    for (const [name, label] of [[null, 'Pressure'], ...drawn.views.map(({ name, label }) => [name, label] as const)] as Array<[string | null, string]>) {
+      const button = make('button', label, 'molda-button molda-button-line')
+      button.type = 'button'
+      // A view the host refuses (the build has changed under it) leaves the choice as it was.
+      button.addEventListener('click', () => {
+        try {
+          host.scene.alternates.show(item, name)
+        } catch {
+          // The choice stays.
+        }
+      })
+      buttons.set(name, button)
+      group.append(button)
+    }
+    const mark = (chosen: string | null): void => {
+      for (const [name, button] of buttons) button.setAttribute('aria-pressed', String(name === chosen))
+    }
+    try {
+      mark(host.scene.alternates.get(item))
+    } catch {
+      mark(null)
+    }
+    chosen = (name) => mark(name)
+    return group
+  }
 
   function forces(drawn: Drawn): HTMLElement {
     const { items, total } = drawn.result.forces
@@ -192,10 +233,13 @@ function mount(host: UiHost, el: HTMLElement, ctx: ViewContext): () => void {
     const now = JSON.stringify([shown, stale])
     if (now === onShow) return
     onShow = now
+    chosen = null
+    const switches = views(drawn)
     const list = make('dl')
     for (const [name, value] of conditions(drawn)) list.append(make('dt', name), make('dd', value))
     body.replaceChildren(
       make('p', drawn.verdict, 'tunel-verdict'),
+      ...(switches === null ? [] : [switches]),
       ...(stale === null ? [] : [make('p', `Out of date: ${stale}.`, 'tunel-stale'), again()]),
       list,
       forces(drawn),
@@ -223,7 +267,16 @@ function mount(host: UiHost, el: HTMLElement, ctx: ViewContext): () => void {
   }
 
   say(ctx.build ? 'Reading the result.' : 'Nothing built yet.')
+  /** A choice made anywhere (the person's press here, the host going back to the main content) is marked at once. */
+  let heard: (() => void) | null = null
+  try {
+    // Compare draws the main content, so it has no switches and no choice to follow.
+    if (!ctx.compare) heard = host.scene.alternates.on(item, (name) => chosen?.(name))
+  } catch {
+    // No project is open: nothing is chosen.
+  }
   const off = [
+    ...(heard ? [heard] : []),
     ctx.onBuild(() => void load()),
     // In Compare nothing is said of the project as it is now, so nothing of it is listened to.
     ...(ctx.compare

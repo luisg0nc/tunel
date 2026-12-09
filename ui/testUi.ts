@@ -27,6 +27,7 @@ export const shown = (build = 3, more: Partial<FlowShown> = {}, result: KeptResu
     stand: STAND,
     dropped: 0,
     ramp: RESULT.ramp,
+    views: [{ name: 'friction', label: 'Friction' }, { name: 'lines', label: 'Flow lines' }],
     cp: { min: RESULT.pressure.cp_min, max: 1 },
     trust: trustWords(result),
     newest: true
@@ -41,7 +42,13 @@ export function uiRig() {
   const hearing = new Set<{ event: string; fn: (body: unknown) => void }>()
   /** What the layers' scene has heard of its item's build. */
   const drawing = new Set<(build: { number: number } | null) => void>()
+  /** What listens to which content of the item is drawn. */
+  const choosing = new Set<(name: string | null) => void>()
   const rig = {
+    /** The content the item's own view draws, by name: null is the main one. */
+    chosen: null as string | null,
+    /** What `alternates.show` refuses with, when set. */
+    refuses: null as string | null,
     /** What the main side answers of the study. */
     shown: shown() as FlowShown,
     /** When set, the main side's answer fails. */
@@ -75,7 +82,7 @@ export function uiRig() {
     send(event: string, body: unknown): void {
       for (const one of [...hearing]) if (one.event === event) one.fn(body)
     },
-    listening: (): number => building.size + hearing.size + drawing.size + rig.pointers.size,
+    listening: (): number => building.size + hearing.size + drawing.size + choosing.size + rig.pointers.size,
     host: undefined as unknown as UiHost,
     attach(attach: (layer: Layer, ctx: LayerContext) => () => void) {
       const group = new THREE.Group()
@@ -119,7 +126,18 @@ export function uiRig() {
       hearing.add(one)
       return () => void hearing.delete(one)
     },
-    scene: { three: THREE }
+    scene: {
+      three: THREE,
+      alternates: {
+        get: () => rig.chosen,
+        show: (_item: string, name: string | null) => {
+          if (rig.refuses !== null) throw new Error(rig.refuses)
+          rig.chosen = name
+          for (const fn of [...choosing]) fn(name)
+        },
+        on: (_item: string, fn: (name: string | null) => void) => (choosing.add(fn), () => void choosing.delete(fn))
+      }
+    }
   } as unknown as UiHost
   return rig
 }

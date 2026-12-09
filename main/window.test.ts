@@ -37,6 +37,8 @@ describe('what the window is told of a study', () => {
       newest: true
     })
     expect(drawn!.result.forces.items.body!.drag_n).toBeCloseTo(4.97, 2)
+    // The contents a build offers besides the pressure, in the order the engine's files give them.
+    expect(drawn!.views).toEqual([{ name: 'friction', label: 'Friction' }, { name: 'lines', label: 'Flow lines' }])
     expect(drawn!.result).not.toHaveProperty('ramp')
     // The colours of the legend, for what is coloured by the same ramp, with the first at the lowest.
     expect(drawn!.ramp).toHaveLength(9)
@@ -47,6 +49,16 @@ describe('what the window is told of a study', () => {
     expect(drawn!.ramp.at(-1)).toBe('#d73027')
     expect(drawn!.trust).toHaveLength(1)
     expect(drawn!.trust[0]).toMatch(/^Mesh normal: \d+ cells, wall layers on \d+ percent of the skin, y\+ from/)
+  })
+
+  it('offers no view for a build of slice 1, which has none', async () => {
+    process.env.FAKE_TUNEL_SLICE = '1'
+    try {
+      await r.build()
+    } finally {
+      delete process.env.FAKE_TUNEL_SLICE
+    }
+    expect(ask(1).drawn!.views).toEqual([])
   })
 
   it('says a quick result is for comparing, and a result that did not settle', async () => {

@@ -176,6 +176,59 @@ describe('the Result panel', () => {
     expect(rig.listening()).toBe(0)
   })
 
+  describe('the switches of the views', () => {
+    const switches = (el: HTMLElement) => el.querySelector<HTMLElement>('[role=group][aria-label="View"]')
+    const press = (el: HTMLElement, name: string) => [...switches(el)!.querySelectorAll('button')].find((one) => one.textContent === name)!
+
+    it('has a button for the pressure and one for each view the build answered, the pressure pressed at first', async () => {
+      const { el } = await mounted()
+      expect([...switches(el)!.querySelectorAll('button')].map((one) => [one.textContent, one.getAttribute('aria-pressed')])).toEqual([['Pressure', 'true'], ['Friction', 'false'], ['Flow lines', 'false']])
+    })
+
+    it('draws the view a press names, and the pressure again for the first, and follows a choice made elsewhere', async () => {
+      const { el, rig } = await mounted()
+      press(el, 'Friction').click()
+      expect(rig.chosen).toBe('friction')
+      expect(press(el, 'Friction').getAttribute('aria-pressed')).toBe('true')
+      expect(press(el, 'Pressure').getAttribute('aria-pressed')).toBe('false')
+      press(el, 'Pressure').click()
+      expect(rig.chosen).toBeNull()
+      // The choice goes back to the main content with the first build that lacks the view, which the panel is told.
+      press(el, 'Flow lines').click()
+      rig.host.scene.alternates.show('s1', null)
+      expect(press(el, 'Pressure').getAttribute('aria-pressed')).toBe('true')
+      expect(press(el, 'Flow lines').getAttribute('aria-pressed')).toBe('false')
+    })
+
+    it('starts on the choice that is already made', async () => {
+      const rig = uiRig()
+      rig.chosen = 'lines'
+      const { el } = await mounted(rig)
+      expect(press(el, 'Flow lines').getAttribute('aria-pressed')).toBe('true')
+    })
+
+    it('says nothing, and keeps the choice, when the host refuses a view', async () => {
+      const { el, rig } = await mounted()
+      rig.refuses = 'no such view'
+      expect(() => press(el, 'Friction').click()).not.toThrow()
+      expect(press(el, 'Pressure').getAttribute('aria-pressed')).toBe('true')
+    })
+
+    it('is not there for a build of slice 1, nor in Compare, where the main content is drawn on both sides', async () => {
+      const bare = uiRig()
+      bare.shown = shown(3, { drawn: { ...shown().drawn!, views: [] } })
+      expect(switches((await mounted(bare)).el)).toBeNull()
+      const view = viewContext(3, { side: 'to', other: 2, data: null } as never)
+      expect(switches((await mounted(uiRig(), view)).el)).toBeNull()
+    })
+
+    it('stops listening to the choice when it is unmounted', async () => {
+      const { unmount, rig } = await mounted()
+      unmount()
+      expect(rig.listening()).toBe(0)
+    })
+  })
+
   describe('in Compare, against the other side', () => {
     const forces = KEPT_RESULT.forces
     const side = (number: number, items: Record<string, typeof forces.total>, total = forces.total) => ({ number, settled: 'settled', mesh: 'normal', forces: { total, items } })

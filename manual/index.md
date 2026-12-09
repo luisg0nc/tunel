@@ -86,7 +86,7 @@ body first, in torno.
 A study built with this version of tunel has more to look at than the pressure on the skin. A study built before it has
 none of the views below. Build it again and they appear.
 
-The study's page can show three contents. You pick one in the view's list of contents:
+The study's page can show three contents. You pick one with the View buttons under the verdict in the Result panel:
 
 - Pressure is the default: the skin coloured by the pressure coefficient.
 - Friction colours the skin by the wall shear stress, in pascals. The top of the legend is the 99th percentile, and

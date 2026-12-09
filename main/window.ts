@@ -31,6 +31,8 @@ export interface FlowShown {
     ramp: string[]
     /** The range of the pressure legend, which the cut's pressure is read against: the colours of a plane then mean what the legend says. */
     cp: { min: number; max: number }
+    /** The contents the build answered besides the pressure, which the panel's switches choose between. */
+    views: Array<{ name: string; label: string }>
     /** How far to trust it: one sentence each. */
     trust: string[]
     /** Whether it is the study's newest good build. */
@@ -60,6 +62,7 @@ export function told(ctx: TunelCtx, project: ProjectRef, study: string, build: n
       dropped: solved.dropped ?? 0,
       ramp: record.scene?.legend?.ramp.map((stop) => stop.colour) ?? [],
       cp: { min: record.scene?.legend?.min ?? solved.result.pressure.cp_min, max: record.scene?.legend?.max ?? 1 },
+      views: (record.alternates ?? []).map(({ name, label }) => ({ name, label })),
       trust: trustWords(solved.result),
       newest
     },
