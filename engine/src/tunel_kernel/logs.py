@@ -32,7 +32,9 @@ _TOTAL = re.compile(r"^\s*Total\s*:\s*\(([^)]*)\)")
 _CELLS = re.compile(r"^\s*cells:\s+(\d+)\s*$")
 _LAYER_ROW = re.compile(r"^(\S+)\s+(\d+)\s+(\d+)\s+([-+.\deE]+)\s+([-+.\deE]+)\s+([-+.\deE]+)\s*$")
 _NOT_A_NUMBER = re.compile(r"Initial residual = [-+]?(nan|inf)", re.IGNORECASE)
-_FLOATING = re.compile(r"floating point exception|sigFpe", re.IGNORECASE)
+#: A floating point fault: the handler in the program's stack trace, or the launcher's word that a rank died of it. Not
+#: the banner's `trapFpe: Floating point exception trapping enabled`, which every program prints at its start.
+_FLOATING = re.compile(r"sigFpe::sigHandler|on signal 8 \(Floating point exception\)")
 #: A value surfaceFieldValue logs: `    sum(<patch>) of phi = -0.0096`.
 _ON_PATCH = re.compile(r"^\s*(\w+)\((\S+)\) of (\S+) = (\S+)\s*$")
 
