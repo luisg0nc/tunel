@@ -75,6 +75,9 @@ describe('the words', () => {
     expect(probeWords({ cp: -0.4213, pa: -196.4, shear_pa: 1.304 })).toBe('Cp -0.421, -196 Pa, shear 1.3 Pa')
     expect(probeWords({ cp: 1.25, pa: 7, shear_pa: null })).toBe('Cp 1.25, 7 Pa')
     expect(probeWords({ cp: 1, pa: 0, shear_pa: 0 })).toBe('Cp 1, 0 Pa, shear 0 Pa')
+    // A study of air through a part has no coefficient: its pressure is in Pa alone.
+    expect(probeWords({ cp: null, pa: 41.23, shear_pa: 1.304 })).toBe('41.2 Pa, shear 1.3 Pa')
+    expect(probeWords({ cp: null, pa: -12, shear_pa: null })).toBe('-12 Pa')
     expect(probeWords({ cp: 0.00012345, pa: 12345.6, shear_pa: 0.5 })).toBe('Cp 0.000123, 12300 Pa, shear 0.5 Pa')
   })
 })

@@ -12,15 +12,16 @@ import { boundsOf, castRay, MAX_SKIN_BYTES, parseSkin, type RayHit, type Skin } 
 
 const SKIN = 'flow.glb'
 const PROBE = 'probe.bin'
+const RESULT = 'result.json'
 /** Little-endian float32: pressure coefficient, pressure in Pa and wall shear in Pa, for each vertex. */
 const FIELDS = 3
 /** The builds whose files are held: Compare asks of two, and the item's own view of a third. */
 const HELD = 3
 
 export interface ProbeAnswer {
-  /** Pressure coefficient. */
-  cp: number
-  /** Pressure in pascals, gauge, with the air's density. */
+  /** Pressure coefficient; null for a study of air through a part, whose pressure is in Pa alone. */
+  cp: number | null
+  /** Pressure in pascals, gauge: with the air's density for a thing in the wind, as the solver gave it through a part. */
   pa: number
   /** Null where the solver wrote none for a vertex of the face the ray met. */
   shear_pa: number | null
@@ -33,10 +34,11 @@ export interface ProbeAnswer {
 }
 
 /** The three numbers at a face, weighed by where the ray met it, of rows of three for each vertex of the file. */
-export function valuesAt(rows: Float32Array, { vertices, weights }: Pick<RayHit, 'vertices' | 'weights'>): { cp: number; pa: number; shear_pa: number | null } {
+export function valuesAt(rows: Float32Array, { vertices, weights }: Pick<RayHit, 'vertices' | 'weights'>, through = false): { cp: number | null; pa: number; shear_pa: number | null } {
   const one = (field: number): number => vertices.reduce((sum, vertex, k) => sum + weights[k]! * rows[vertex * FIELDS + field]!, 0)
   const shear = one(2)
-  return { cp: one(0), pa: one(1), shear_pa: Number.isFinite(shear) ? shear : null }
+  // Through a part the first column is the pressure itself, in Pa, and no coefficient is made of it.
+  return { cp: through ? null : one(0), pa: through ? one(0) : one(1), shear_pa: Number.isFinite(shear) ? shear : null }
 }
 
 const vec3 = z.tuple([z.number(), z.number(), z.number()])
@@ -47,6 +49,8 @@ interface Held {
   skin: Skin
   /** Null when the build has no probe.bin, or one that does not fit its skin. */
   rows: Float32Array | null
+  /** Whether the build's result says it is a study of air through a part. */
+  through: boolean
 }
 
 async function load(out: string): Promise<Held | null> {
@@ -63,7 +67,17 @@ async function load(out: string): Promise<Held | null> {
   } catch {
     // No such file.
   }
-  return { skin, rows }
+  return { skin, rows, through: await isThrough(out) }
+}
+
+/** Whether the folder's result.json is of a study of air through a part; a missing or unreadable one is not. */
+async function isThrough(out: string): Promise<boolean> {
+  try {
+    const text = await readFile(join(out, RESULT), 'utf8')
+    return (JSON.parse(text) as { type?: unknown } | null)?.type === 'through'
+  } catch {
+    return false
+  }
 }
 
 export function registerProbe(ctx: TunelCtx): void {
@@ -92,7 +106,7 @@ export function registerProbe(ctx: TunelCtx): void {
     const { origin, direction } = question.ray
     const hit = castRay(found.skin, origin, direction, question.node)
     if (!hit) return null
-    const answer: ProbeAnswer = { ...valuesAt(found.rows, hit), node: hit.node, point: hit.point, t: hit.t }
+    const answer: ProbeAnswer = { ...valuesAt(found.rows, hit, found.through), node: hit.node, point: hit.point, t: hit.t }
     return answer
   })
 

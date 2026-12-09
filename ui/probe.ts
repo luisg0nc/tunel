@@ -42,8 +42,9 @@ export interface ProbeOptions {
   dispose(label: Object3D): void
 }
 
-/** The words of a value: "Cp -0.42, -196 Pa, shear 1.3 Pa". */
-export const probeWords = ({ cp, pa, shear_pa }: Pick<ProbeAnswer, 'cp' | 'pa' | 'shear_pa'>): string => `Cp ${figure(cp)}, ${figure(pa)} Pa${shear_pa === null ? '' : `, shear ${figure(shear_pa)} Pa`}`
+/** The words of a value: "Cp -0.42, -196 Pa, shear 1.3 Pa"; through a part, "41.2 Pa, shear 1.3 Pa". */
+export const probeWords = ({ cp, pa, shear_pa }: Pick<ProbeAnswer, 'cp' | 'pa' | 'shear_pa'>): string =>
+  `${cp === null ? '' : `Cp ${figure(cp)}, `}${figure(pa)} Pa${shear_pa === null ? '' : `, shear ${figure(shear_pa)} Pa`}`
 
 /** Has a layer of a study answer the pointer. Returns what takes it off, with its label. */
 export function attachProbe(layer: Layer, { study, alternate, nodes, target, build, ask, behind, label, dispose }: ProbeOptions): () => void {

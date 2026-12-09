@@ -159,3 +159,31 @@ describe('the skin box handler', () => {
     expect(await box({ study: 's1', build: 5 })).toBeNull()
   })
 })
+
+describe('the probe handler, for air through a part', () => {
+  // The first column of its probe.bin is the pressure in Pa, and its result.json says it is a study of air through a part.
+  const RANGE = { min: -12, max: 60 }
+  const throughFiles = (): Record<string, Buffer> => ({
+    'flow.glb': skin(['body', 'wing']),
+    'probe.bin': probeBin(2, 1, DENSITY, RANGE),
+    'result.json': Buffer.from(JSON.stringify({ type: 'through' }))
+  })
+
+  it('answers the pressure in Pa, and no pressure coefficient', async () => {
+    folders.set(4, build(4, throughFiles()))
+    const answer = (await ask(through([50, 50, 500], [0, 0, -1])))!
+    const corners = [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]
+    const at = (corner: number[]): number => RANGE.min + ((RANGE.max - RANGE.min) * (cpOf(corner) + 1.2)) / 2.2
+    expect(answer.cp).toBeNull()
+    expect(answer.pa).toBeCloseTo((at(corners[0]!) + at(corners[2]!)) / 2, 3)
+    expect(answer.shear_pa).toBeCloseTo((shearOf(corners[0]!) + shearOf(corners[2]!)) / 2, 5)
+    expect(answer.node).toBe('body')
+  })
+
+  it('answers as an outside build does when the result is of one, or there is none to read', async () => {
+    folders.set(4, build(4, { ...throughFiles(), 'result.json': Buffer.from(JSON.stringify({ type: 'outside' })) }))
+    expect((await ask(through([50, 50, 500], [0, 0, -1])))!.cp).not.toBeNull()
+    folders.set(5, build(5, { ...throughFiles(), 'result.json': Buffer.from('not json') }))
+    expect((await ask({ ...through([50, 50, 500], [0, 0, -1]), build: 5 }))!.cp).not.toBeNull()
+  })
+})
