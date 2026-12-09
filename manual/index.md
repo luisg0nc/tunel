@@ -99,12 +99,12 @@ Claude to build it again.
 
 | Row | What it says |
 | --- | --- |
-| Wind, Ahead | The speed in km/h and m/s, and the way the thing travels. |
-| Ground | Where it is along up, and whether it moves with the air. None for free air. |
+| Wind, Ahead | The speed in km/h and m/s, and the way the thing travels as the study says it, with its yaw and pitch beside it. |
+| Ground | Where it is (a height in the project, or under the lowest point of the parts), and whether it moves with the air. None for free air. |
 | Reference | The frontal area and the length the coefficients are held to, and whether tunel measured them. |
-| The table | The drag, the lift or downforce and the side force on each part and in all, with Cd and Cl. |
+| The table | The drag, the lift or downforce and the side force on each part and in all, with Cd and Cl. The side force has a sign: positive is to the right of the way of travel. |
 
-A lift below zero is a downforce, and the panel says "downforce". The panel also says how far to trust the result: the
+A lift below zero is a downforce, and the panel says "downforce". With a pitch the drag is along the air and the lift along up, so the two are not at right angles. The panel also says how far to trust the result: the
 mesh, how close the solve came, and for a quick mesh that it is good for comparing and not for a final number. When a
 part has been built again or moved since, it says "Out of date" and offers "Build again".
 

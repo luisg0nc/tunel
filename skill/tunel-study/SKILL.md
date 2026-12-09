@@ -80,7 +80,8 @@ The verdict begins with how well the solve settled. Say that word whenever you s
 - `Not settled`: the drag moved by over 5 percent. Don't give them as a result. Suggest a finer mesh or a look at the parts.
 
 A `quick` result is for comparing studies with each other, not for a final number: it always says so. A negative lift is
-a downforce. `mcp__molda__tunel_result` gives the forces on each part with the coefficients and the area used, the mesh,
+a downforce. The side force has a sign: positive is to the right of the way of travel. With a pitch, drag is along the air and
+lift along up, so they are not at right angles. Where a force acts is told in the project's frame. `mcp__molda__tunel_result` gives the forces on each part with the coefficients and the area used, the mesh,
 the wall layers and y+, and whether the result is of the project as it is. `mcp__molda__tunel_studies` lines up all the
 studies, which is how two ride heights or two wings are compared.
 
