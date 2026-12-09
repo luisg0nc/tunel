@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FLOW_MAX_BYTES, itemsNamed, readFlow, template } from './study'
+import { FLOW_MAX_BYTES, type OutsideFlow, itemsNamed, readFlow, template } from './study'
 
 const EXAMPLE = `{
   "format": 1,
@@ -12,6 +12,9 @@ const EXAMPLE = `{
   "reference": { "area_mm2": null, "length_mm": null },
   "note": "100 km/h, track ride height"
 }`
+
+/** What a file reads as, an outside study. */
+const outside = (file: string): OutsideFlow => readFlow(file).flow as OutsideFlow
 
 const BASE = JSON.parse(EXAMPLE) as Record<string, unknown>
 const text = (over: Record<string, unknown>): string => JSON.stringify({ ...BASE, ...over })
@@ -56,20 +59,20 @@ describe('readFlow', () => {
   })
 
   it('makes ahead a unit vector, and takes an axis word for one', () => {
-    expect(readFlow(text(wind({ ahead: [3, 4, 0] }))).flow!.wind.ahead).toEqual([0.6, 0.8, 0])
-    expect(readFlow(text(wind({ ahead: '-y' }))).flow!.wind.ahead).toEqual([0, -1, 0])
+    expect(outside(text(wind({ ahead: [3, 4, 0] }))).wind.ahead).toEqual([0.6, 0.8, 0])
+    expect(outside(text(wind({ ahead: '-y' }))).wind.ahead).toEqual([0, -1, 0])
   })
 
   it('takes a ground at a height, still or moving, and a ground of null as none', () => {
-    expect(readFlow(text({ ground: { at: -40.5, moving: false } })).flow!.ground).toEqual({ at: -40.5, moving: false })
-    expect(readFlow(text({ ground: { at: 12 } })).flow!.ground).toEqual({ at: 12, moving: true })
-    expect(readFlow(text({ ground: {} })).flow!.ground).toEqual({ at: 'lowest', moving: true })
-    expect(readFlow(text({ ground: null })).flow!.ground).toBeNull()
+    expect(outside(text({ ground: { at: -40.5, moving: false } })).ground).toEqual({ at: -40.5, moving: false })
+    expect(outside(text({ ground: { at: 12 } })).ground).toEqual({ at: 12, moving: true })
+    expect(outside(text({ ground: {} })).ground).toEqual({ at: 'lowest', moving: true })
+    expect(outside(text({ ground: null })).ground).toBeNull()
   })
 
   it('takes a reference and a note', () => {
-    const { flow } = readFlow(text({ reference: { area_mm2: 1_850_000, length_mm: 4200 } }))
-    expect(flow!.reference).toEqual({ area_mm2: 1_850_000, length_mm: 4200 })
+    const flow = outside(text({ reference: { area_mm2: 1_850_000, length_mm: 4200 } }))
+    expect(flow.reference).toEqual({ area_mm2: 1_850_000, length_mm: 4200 })
   })
 
   it('keeps an item that is the type "outside" unsaid as outside', () => {
@@ -163,13 +166,13 @@ describe('readFlow', () => {
     })
 
     it('takes straight up in free air', () => {
-      expect(readFlow(text({ ground: null, ...wind({ ahead: [0, 0, 1] }) })).flow!.wind.ahead).toEqual([0, 0, 1])
+      expect(outside(text({ ground: null, ...wind({ ahead: [0, 0, 1] }) })).wind.ahead).toEqual([0, 0, 1])
     })
   })
 
-  it('refuses a type that is not outside, in words', () => {
-    expect(errors(text({ type: 'through' }))).toEqual(['flow.json: Only outside flow is built in this version.'])
-    expect(errors(text({ type: 'inside' }))).toEqual(['flow.json: Only outside flow is built in this version.'])
+  it('refuses a type that is neither outside nor through, in words, and an outside body with through\'s keys', () => {
+    expect(errors(text({ type: 'inside' }))).toEqual(['flow.json: type must be "outside" or "through".'])
+    expect(errors(text({ type: 'through' }))[0]).toContain('"outside"')
   })
 
   it('warns of a key it does not know, at any depth, and still reads the file', () => {

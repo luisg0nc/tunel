@@ -14,7 +14,7 @@ import { jobOf } from './job'
 import { dataOf, resultIn, solvedOf } from './solved'
 import { hasAir } from './protocol'
 import { RESULT, SLICE1 } from './testResult'
-import { readFlow } from './study'
+import { type OutsideFlow, readFlow } from './study'
 import { trustWords, verdictOf } from './words'
 
 const FIXTURES = process.env.TUNEL_ENGINE_FIXTURES ?? fileURLToPath(new URL('../engine/tests/fixtures/', import.meta.url))
@@ -65,7 +65,7 @@ describe('the job the engine reads', () => {
   const made = (): ReturnType<typeof jobOf> => {
     const { flow, problems } = readFlow(JSON.stringify({ format: 1, items: ['body', 'wing'], wind: { speed_ms: 27.8, ahead: [1, 0, 0] }, ground: { at: 'lowest', moving: true }, mesh: 'quick' }))
     expect(problems).toEqual([])
-    return jobOf(flow!, frames, steps, 8, 14_100, '/cache/tunel/cases')
+    return jobOf(flow as OutsideFlow, frames, steps, 8, 14_100, '/cache/tunel/cases')
   }
 
   /** A job less its work folder, which is where this computer keeps its cases and no part of the contract's values. */

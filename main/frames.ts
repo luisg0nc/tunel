@@ -5,7 +5,7 @@
 
 import type { Frame, Vec3 } from '@molda/sdk'
 import type { Matrix } from './protocol'
-import type { Flow } from './study'
+import type { OutsideFlow } from './study'
 
 type Rows = [Vec3, Vec3, Vec3]
 
@@ -79,7 +79,7 @@ const unit = (v: Vec3): Vec3 => {
  * by `pitch_deg` about the horizontal across it. A positive pitch lifts the nose, so the air comes from a little below and
  * has a part along +z; a negative one brings it from above.
  */
-export function airDirection({ ahead, yaw_deg, pitch_deg }: Flow['wind']): Vec3 {
+export function airDirection({ ahead, yaw_deg, pitch_deg }: OutsideFlow['wind']): Vec3 {
   const yawed = turned(ahead, [0, 0, 1], radians(yaw_deg))
   // Straight up has no across: any horizontal axis will do.
   const across = Math.hypot(yawed[0], yawed[1]) < 1e-9 ? ([1, 0, 0] as Vec3) : unit([yawed[1], -yawed[0], 0])
@@ -112,7 +112,7 @@ export interface Stand {
   ground_at: number | null
 }
 
-export const standOf = ({ wind, ground }: Pick<Flow, 'wind' | 'ground'>): Stand => ({
+export const standOf = ({ wind, ground }: Pick<OutsideFlow, 'wind' | 'ground'>): Stand => ({
   ahead: wind.ahead,
   yaw_deg: wind.yaw_deg,
   pitch_deg: wind.pitch_deg,

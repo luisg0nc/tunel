@@ -1,12 +1,12 @@
 import type { Frame } from '@molda/sdk'
 import { describe, expect, it } from 'vitest'
 import { DEADLINE_S, GRACE_S, jobOf, runSeconds } from './job'
-import { readFlow } from './study'
+import { type OutsideFlow, readFlow } from './study'
 
 const flow = (over: Record<string, unknown> = {}) => {
   const { flow, problems } = readFlow(JSON.stringify({ format: 1, items: ['body', 'wing'], wind: { speed_ms: 27.8, ahead: [1, 0, 0] }, ground: { at: 'lowest', moving: true }, ...over }))
   expect(problems).toEqual([])
-  return flow!
+  return flow as OutsideFlow
 }
 const frames: Record<string, Frame> = { body: { position: [0, 0, 0], rotation: [0, 0, 0] }, wing: { position: [100, 0, 0], rotation: [0, 0, 0] } }
 const steps = { body: '/work/body.step', wing: '/work/wing.step' }

@@ -1,0 +1,276 @@
+import { describe, expect, it } from 'vitest'
+import { readFlow, type ThroughFlow } from './study'
+
+const EXAMPLE = `{
+  "format": 1, "type": "through", "items": ["manifold"], "body": "air", "of_build": 12,
+  "inlets":  [{ "name": "in", "faces": ["manifold/air/F1"], "speed_ms": 6 }],
+  "outlets": [{ "name": "left", "faces": ["manifold/air/F4"], "pressure_pa": 0 },
+              { "name": "right", "faces": ["manifold/air/F5"], "pressure_pa": 0 }],
+  "air": { "density": 1.225, "viscosity": 1.5e-5 }, "mesh": "quick", "note": "" }`
+
+const BASE = JSON.parse(EXAMPLE) as Record<string, any>
+const text = (over: Record<string, unknown>): string => JSON.stringify({ ...BASE, ...over })
+const inlet = (over: Record<string, unknown>) => ({ inlets: [{ ...BASE.inlets[0], ...over }] })
+const outlet = (i: number, over: Record<string, unknown>) => ({ outlets: BASE.outlets.map((one: object, at: number) => (at === i ? { ...one, ...over } : one)) })
+const through = (file: string): ThroughFlow => {
+  const { flow, problems } = readFlow(file)
+  expect(problems.filter((one) => one.severity === 'error')).toEqual([])
+  expect(flow?.type).toBe('through')
+  return flow as ThroughFlow
+}
+
+/** The problems of a file that is refused: every one has the code `study`, and the file is no flow. */
+function errors(file: string): string[] {
+  const { flow, problems } = readFlow(file)
+  expect(flow).toBeNull()
+  expect(problems.every((one) => one.code === 'study')).toBe(true)
+  return problems.filter((one) => one.severity === 'error').map((one) => one.message)
+}
+
+/** The one problem a file has, which names `key`. */
+function one(file: string, key: string): void {
+  const found = errors(file)
+  expect(found).toHaveLength(1)
+  expect(found[0]).toContain(key)
+}
+
+describe('readFlow, through', () => {
+  it("reads the plan's example whole, with no problem", () => {
+    const { flow, problems } = readFlow(EXAMPLE)
+    expect(problems).toEqual([])
+    expect(flow).toEqual({
+      type: 'through',
+      items: ['manifold'],
+      body: 'air',
+      of_build: 12,
+      inlets: [{ name: 'in', faces: ['manifold/air/F1'], speed_ms: 6, flow_m3s: null, pressure_pa: null }],
+      outlets: [
+        { name: 'left', faces: ['manifold/air/F4'], speed_ms: null, flow_m3s: null, pressure_pa: 0 },
+        { name: 'right', faces: ['manifold/air/F5'], speed_ms: null, flow_m3s: null, pressure_pa: 0 }
+      ],
+      air: { density: 1.225, viscosity: 1.5e-5 },
+      mesh: 'quick',
+      note: ''
+    })
+  })
+
+  it('fills the defaults: the air and the quick mesh', () => {
+    const { air, mesh, ...rest } = BASE
+    void air
+    void mesh
+    const flow = through(JSON.stringify(rest))
+    expect(flow.air).toEqual({ density: 1.225, viscosity: 1.5e-5 })
+    expect(flow.mesh).toBe('quick')
+  })
+
+  it('takes a face of the form @name as well as F<n>', () => {
+    expect(through(text(inlet({ faces: ['manifold/air/@mouth'] }))).inlets[0]!.faces).toEqual(['manifold/air/@mouth'])
+  })
+
+  it('warns of an of_build that is not there, and says the first build taken; with one it says nothing', () => {
+    const { of_build, ...rest } = BASE
+    void of_build
+    const { flow, problems } = readFlow(JSON.stringify(rest))
+    expect((flow as ThroughFlow).of_build).toBeNull()
+    expect(problems).toEqual([{ code: 'study', severity: 'warning', message: expect.stringContaining('no of_build') }])
+    expect(readFlow(EXAMPLE).problems).toEqual([])
+  })
+
+  describe('each limit breached is one problem that names the key', () => {
+    it('items: exactly one', () => {
+      one(text({ items: [] }), 'items')
+      one(text({ items: ['manifold', 'other'] }), 'items')
+      one(text({ items: 'manifold' }), 'items')
+    })
+
+    it('body: a name of a part of the item, which the faces are of', () => {
+      const { body, ...rest } = BASE
+      void body
+      one(JSON.stringify(rest), 'body')
+      one(text({ body: 7 }), 'body')
+      one(text({ body: 'a/b' }), 'body')
+      // A face of another body is no face of this one.
+      one(text({ body: 'shell' }), 'is not of shell')
+    })
+
+    it('of_build: a whole number of 1 or more', () => {
+      one(text({ of_build: 0 }), 'of_build')
+      one(text({ of_build: 1.5 }), 'of_build')
+      one(text({ of_build: '12' }), 'of_build')
+      expect(through(text({ of_build: 1 })).of_build).toBe(1)
+    })
+
+    it('inlets and outlets: 1 to 8 of each', () => {
+      one(text({ inlets: [] }), 'inlets')
+      one(text({ outlets: [] }), 'outlets')
+      one(text({ inlets: 'in' }), 'inlets')
+      const many = (n: number, at: number) => Array.from({ length: n }, (_, i) => ({ name: `i${i}`, faces: [`manifold/air/F${at + i}`], pressure_pa: 0 }))
+      one(text({ inlets: many(9, 100) }), 'inlets')
+      one(text({ outlets: many(9, 200) }), 'outlets')
+      expect(through(text({ inlets: many(8, 100), outlets: many(8, 200).map((o) => ({ ...o, name: `o${o.name}` })) })).inlets).toHaveLength(8)
+    })
+
+    it('name: 1 to 40 characters on one line, and each name once among both', () => {
+      one(text(inlet({ name: '' })), 'inlets[0].name')
+      one(text(inlet({ name: 'x'.repeat(41) })), 'inlets[0].name')
+      one(text(inlet({ name: 'a\nb' })), 'inlets[0].name')
+      one(text(inlet({ name: 3 })), 'inlets[0].name')
+      one(text(outlet(1, { name: 'left' })), '"left"')
+      // An outlet may not take an inlet's name either.
+      one(text(outlet(0, { name: 'in' })), '"in"')
+      expect(through(text(inlet({ name: 'x'.repeat(40) }))).inlets[0]!.name).toHaveLength(40)
+    })
+
+    it('faces: 1 to 32 refs of the item and its body', () => {
+      one(text(inlet({ faces: [] })), 'inlets[0].faces')
+      one(text(inlet({ faces: 'manifold/air/F1' })), 'inlets[0].faces')
+      one(text(inlet({ faces: ['manifold/air/F1x'] })), 'inlets[0].faces')
+      one(text(inlet({ faces: ['other/air/F1'] })), 'is no face of manifold')
+      one(text(inlet({ faces: [7] })), 'inlets[0].faces')
+      const refs = (n: number) => Array.from({ length: n }, (_, i) => `manifold/air/F${100 + i}`)
+      one(text(inlet({ faces: refs(33) })), 'inlets[0].faces')
+      expect(through(text(inlet({ faces: refs(32) }))).inlets[0]!.faces).toHaveLength(32)
+    })
+
+    it('no face in two sets, and none twice in one, naming the face and the sets', () => {
+      const found = errors(text(outlet(0, { faces: ['manifold/air/F1'] })))
+      expect(found).toHaveLength(1)
+      expect(found[0]).toContain('manifold/air/F1')
+      expect(found[0]).toContain('in')
+      expect(found[0]).toContain('left')
+      one(text(inlet({ faces: ['manifold/air/F1', 'manifold/air/F1'] })), 'manifold/air/F1')
+    })
+
+    it('air and mesh as an outside study has them', () => {
+      one(text({ mesh: 'coarse' }), 'mesh')
+      one(text({ air: { density: 0.4, viscosity: 1.5e-5 } }), 'air.density')
+      expect(through(text({ mesh: 'fine' })).mesh).toBe('fine')
+    })
+
+    it('note: at most 200 characters', () => {
+      one(text({ note: 'x'.repeat(201) }), 'note')
+    })
+  })
+
+  describe('what an opening gives', () => {
+    it('an inlet: speed_ms over 0 and at most 102, flow_m3s over 0, or pressure_pa, and no other', () => {
+      one(text(inlet({ speed_ms: 0 })), 'inlets[0].speed_ms')
+      one(text(inlet({ speed_ms: 102.5 })), 'inlets[0].speed_ms')
+      one(text(inlet({ speed_ms: '6' })), 'inlets[0].speed_ms')
+      expect(through(text(inlet({ speed_ms: 102 }))).inlets[0]!.speed_ms).toBe(102)
+      one(text(inlet({ speed_ms: undefined, flow_m3s: 0 })), 'inlets[0].flow_m3s')
+      one(text(inlet({ speed_ms: undefined, flow_m3s: -1 })), 'inlets[0].flow_m3s')
+      expect(through(text(inlet({ speed_ms: undefined, flow_m3s: 0.01 }))).inlets[0]).toMatchObject({ speed_ms: null, flow_m3s: 0.01, pressure_pa: null })
+      one(text(inlet({ speed_ms: undefined, pressure_pa: 'high' })), 'inlets[0].pressure_pa')
+      expect(through(text(inlet({ speed_ms: undefined, pressure_pa: 60 }))).inlets[0]).toMatchObject({ speed_ms: null, flow_m3s: null, pressure_pa: 60 })
+    })
+
+    it('an inlet with two of its three numbers, or none, says exactly one', () => {
+      for (const over of [{ flow_m3s: 0.01 }, { pressure_pa: 10 }, { flow_m3s: 0.01, pressure_pa: 10 }]) {
+        const found = errors(text(inlet(over)))
+        expect(found).toHaveLength(1)
+        expect(found[0]).toContain('inlets[0]')
+        expect(found[0]).toContain('exactly one of speed_ms, flow_m3s or pressure_pa')
+      }
+      const none = errors(text(inlet({ speed_ms: undefined })))
+      expect(none).toHaveLength(1)
+      expect(none[0]).toContain('exactly one of speed_ms, flow_m3s or pressure_pa')
+    })
+
+    it('an outlet: pressure_pa or flow_m3s over 0, exactly one, and no speed', () => {
+      expect(through(text(outlet(0, { pressure_pa: undefined, flow_m3s: 0.005 }))).outlets[0]).toMatchObject({ speed_ms: null, flow_m3s: 0.005, pressure_pa: null })
+      one(text(outlet(0, { pressure_pa: undefined, flow_m3s: 0 })), 'outlets[0].flow_m3s')
+      const both = errors(text(outlet(0, { flow_m3s: 0.005 })))
+      expect(both).toHaveLength(1)
+      expect(both[0]).toContain('outlets[0]')
+      expect(both[0]).toContain('exactly one of pressure_pa or flow_m3s')
+      const speed = errors(text(outlet(0, { speed_ms: 3 })))
+      expect(speed[0]).toContain('outlets[0]')
+      expect(speed[0]).toContain('exactly one of pressure_pa or flow_m3s')
+      one(text(outlet(0, { pressure_pa: null })), 'outlets[0]')
+    })
+
+    it('pressure may be negative, and is a number of reason', () => {
+      expect(through(text(outlet(0, { pressure_pa: -250 }))).outlets[0]!.pressure_pa).toBe(-250)
+      one(text(outlet(0, { pressure_pa: 1e9 })), 'outlets[0].pressure_pa')
+    })
+
+    it('at least one opening must give a pressure, with nothing else wrong', () => {
+      const none = text({ ...inlet({}), ...outlet(0, { pressure_pa: undefined, flow_m3s: 0.005 }), outlets: [{ name: 'left', faces: ['manifold/air/F4'], flow_m3s: 0.01178 }] })
+      expect(errors(none)).toEqual(['flow.json: At least one opening must give a pressure.'])
+    })
+
+    it('one pressure at an inlet is enough, with every outlet a flow', () => {
+      const file = text({ ...inlet({ speed_ms: undefined, pressure_pa: 80 }), outlets: [{ name: 'left', faces: ['manifold/air/F4'], flow_m3s: 0.01 }] })
+      expect(through(file).inlets[0]!.pressure_pa).toBe(80)
+    })
+
+    it('flows given at every opening that do not add to zero within 1 percent are refused, with the sums said', () => {
+      const flows = (into: number, out: number) =>
+        text({ inlets: [{ name: 'in', faces: ['manifold/air/F1'], flow_m3s: into }], outlets: [{ name: 'left', faces: ['manifold/air/F4'], flow_m3s: out }] })
+      // No pressure anywhere either: both are said.
+      const found = errors(flows(0.0118, 0.0105))
+      expect(found).toContain('flow.json: At least one opening must give a pressure.')
+      const balance = found.find((one) => one.includes('add up'))!
+      expect(balance).toContain('11.8')
+      expect(balance).toContain('10.5')
+      // Within 1 percent the flows are the same; it is the pressure that is missing.
+      expect(errors(flows(0.0118, 0.01175))).toEqual(['flow.json: At least one opening must give a pressure.'])
+    })
+
+    it('several flows are summed on each side', () => {
+      const file = text({
+        inlets: [{ name: 'a', faces: ['manifold/air/F1'], flow_m3s: 0.004 }, { name: 'b', faces: ['manifold/air/F2'], flow_m3s: 0.006 }],
+        outlets: [{ name: 'c', faces: ['manifold/air/F4'], flow_m3s: 0.009 }]
+      })
+      expect(errors(file).some((one) => one.includes('add up'))).toBe(true)
+    })
+
+    it('a flow that is not at every opening is no sum to check', () => {
+      const file = text({ outlets: [{ name: 'left', faces: ['manifold/air/F4'], pressure_pa: 0 }, { name: 'right', faces: ['manifold/air/F5'], flow_m3s: 99 }] })
+      expect(through(file).outlets).toHaveLength(2)
+    })
+  })
+
+  describe('what each type has', () => {
+    it('refuses wind, ground and reference in a through study, naming the key', () => {
+      for (const [key, value] of [['wind', { speed_ms: 5, ahead: [1, 0, 0] }], ['ground', { at: 'lowest' }], ['reference', { area_mm2: null, length_mm: null }]] as const) {
+        const found = errors(text({ [key]: value }))
+        expect(found).toHaveLength(1)
+        expect(found[0]).toContain(key)
+        expect(found[0]).toContain('through')
+      }
+    })
+
+    it('refuses inlets, outlets, body and of_build in an outside study, naming the key', () => {
+      const outside = { format: 1, items: ['body'], wind: { speed_ms: 10, ahead: [1, 0, 0] } }
+      for (const [key, value] of [['inlets', BASE.inlets], ['outlets', BASE.outlets], ['body', 'air'], ['of_build', 3]] as const) {
+        const found = errors(JSON.stringify({ ...outside, [key]: value }))
+        expect(found).toHaveLength(1)
+        expect(found[0]).toContain(key)
+        expect(found[0]).toContain('outside')
+      }
+      // An outside study that says its type does the same.
+      expect(errors(JSON.stringify({ ...outside, type: 'outside', inlets: BASE.inlets }))[0]).toContain('inlets')
+    })
+
+    it('does not warn of the keys of the other type as unknown: it refuses them', () => {
+      const { problems } = readFlow(text({ wind: { speed_ms: 5, ahead: [1, 0, 0] } }))
+      expect(problems.filter((one) => one.message.includes('is not a key tunel knows'))).toEqual([])
+    })
+
+    it('warns of a key neither type knows, and still reads the file', () => {
+      const { flow, problems } = readFlow(text({ colour: 'red' }))
+      expect(flow).not.toBeNull()
+      expect(problems.map((one) => one.message)).toEqual([expect.stringContaining('colour is not a key tunel knows.')])
+    })
+
+    it('refuses a type that is neither, in words', () => {
+      expect(errors(text({ type: 'inside' }))).toEqual(['flow.json: type must be "outside" or "through".'])
+    })
+
+    it('reports each of several faults, not the first only', () => {
+      expect(errors(text({ mesh: 'coarse', items: [], ...inlet({ speed_ms: 0 }) })).length).toBe(3)
+    })
+  })
+})

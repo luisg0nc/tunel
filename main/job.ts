@@ -4,7 +4,7 @@
 import type { Frame } from '@molda/sdk'
 import { airDirection, groundOffset, inFrameOf, intoFirst, standOf, upIn } from './frames'
 import type { Job } from './protocol'
-import type { Flow } from './study'
+import type { OutsideFlow } from './study'
 
 /**
  * A build has 240 minutes (`limitMinutes`), and its solve is to end by this many seconds after the build began, so that
@@ -21,7 +21,7 @@ export const runSeconds = (elapsed_s: number): number => Math.floor(DEADLINE_S -
  * `frames` and `steps` are by item id, for each of the study's items. `run_s` is what the engine has for the solve and
  * `work_dir` where it makes its case.
  */
-export function jobOf(flow: Flow, frames: Record<string, Frame>, steps: Record<string, string>, threads: number, run_s: number, work_dir: string): Job {
+export function jobOf(flow: OutsideFlow, frames: Record<string, Frame>, steps: Record<string, string>, threads: number, run_s: number, work_dir: string): Job {
   const first = frames[flow.items[0]!]!
   return {
     protocol: 1,

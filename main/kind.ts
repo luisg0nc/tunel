@@ -143,6 +143,9 @@ async function build(ctx: TunelCtx, item: ItemInfo, context: BuildContext): Prom
       return { ok: false, verdict: first.message, problems }
     }
 
+    // The build of a through study is T15's.
+    if (flow.type === 'through') return failed('study', 'A through study is not built by this version yet.')
+
     step = 'part'
     const builds: Record<string, number> = {}
     for (const id of flow.items) {

@@ -2,8 +2,9 @@
 // torno parts the air flows round, how fast and from where, and the ground. Reading it is pure: whatever is wrong is a
 // problem that names the key. An error means nothing can be solved; a warning does not.
 
-import type { BuildProblem, Vec3 } from '@molda/sdk'
+import type { BuildProblem, Ref, Vec3 } from '@molda/sdk'
 import type { MeshName } from './protocol'
+import { figure } from './words'
 
 export const FLOW_FILE = 'flow.json'
 export const FLOW_MAX_BYTES = 65_536
@@ -15,12 +16,21 @@ export const MOST_TURN_DEG = 45
 /** How near to straight up or down `ahead` may be with a ground under the thing, in degrees. */
 const NEAR_UP_DEG = 5
 const NOTE_CHARS = 200
+export const MOST_OPENINGS = 8
+export const MOST_FACES = 32
+const NAME_CHARS = 40
+/** The most a pressure may be, Pa, either way: well past anything air in a duct does. */
+const MOST_PRESSURE_PA = 1e6
+/** How far the flows in and out may differ, over the larger, when every opening gives a flow. */
+const BALANCE = 0.01
 
 export const MESHES = ['quick', 'normal', 'fine'] as const satisfies readonly MeshName[]
 
 export const AIR = { density: 1.225, viscosity: 1.5e-5 }
 
-export interface Flow {
+export type Flow = OutsideFlow | ThroughFlow
+
+export interface OutsideFlow {
   type: 'outside'
   /** The torno parts in the air, the first of which the study stands on. */
   items: string[]
@@ -32,6 +42,34 @@ export interface Flow {
   mesh: MeshName
   /** null: the engine measures the frontal area and takes the items' length along `ahead`. */
   reference: { area_mm2: number | null; length_mm: number | null }
+  note?: string
+}
+
+/** An opening of a through study: an inlet or an outlet, the faces that are it, and the one number it gives (the rest null). */
+export interface Opening {
+  name: string
+  faces: Ref[]
+  /** An inlet's speed, m/s. */
+  speed_ms: number | null
+  /** The flow into the air at an inlet, or out of it at an outlet, m3/s. */
+  flow_m3s: number | null
+  /** A total pressure at an inlet, a static one at an outlet; gauge, Pa. */
+  pressure_pa: number | null
+}
+
+/** Air through one body of one torno part, which is the air's own shape, from inlets to outlets. */
+export interface ThroughFlow {
+  type: 'through'
+  /** Exactly one item. */
+  items: string[]
+  /** The body of the item that is the air. */
+  body: string
+  /** The build the face refs are of; null when the file says none. */
+  of_build: number | null
+  inlets: Opening[]
+  outlets: Opening[]
+  air: { density: number; viscosity: number }
+  mesh: MeshName
   note?: string
 }
 
@@ -90,9 +128,9 @@ function objectAt(value: unknown, at: string, say: Say): Obj | null {
   return null
 }
 
-function readItems(value: unknown, say: Say): string[] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > MOST_ITEMS) {
-    say.error(`items must be a list of 1 to ${MOST_ITEMS} item ids.`)
+function readItems(value: unknown, say: Say, most = MOST_ITEMS): string[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > most) {
+    say.error(most === 1 ? 'items must be a list of exactly one item id: a through study is of one item.' : `items must be a list of 1 to ${most} item ids.`)
     return []
   }
   const found: string[] = []
@@ -104,7 +142,7 @@ function readItems(value: unknown, say: Say): string[] {
   return found
 }
 
-function readWind(value: unknown, hasGround: boolean, say: Say): Flow['wind'] | null {
+function readWind(value: unknown, hasGround: boolean, say: Say): OutsideFlow['wind'] | null {
   if (!isObject(value)) {
     say.error('wind must be an object with speed_ms and ahead.')
     return null
@@ -130,7 +168,7 @@ function readWind(value: unknown, hasGround: boolean, say: Say): Flow['wind'] | 
   return whole ? { speed_ms: speed_ms as number, ahead: ahead!, ...turns } : null
 }
 
-function readGround(value: unknown, say: Say): Flow['ground'] {
+function readGround(value: unknown, say: Say): OutsideFlow['ground'] {
   if (value === undefined || value === null) return null
   const ground = objectAt(value, 'ground', say)
   if (ground === null) return null
@@ -157,7 +195,7 @@ function ranged(source: Obj, key: string, at: string, [least, most]: [number, nu
   return fallback
 }
 
-function readAir(value: unknown, say: Say): Flow['air'] {
+function readAir(value: unknown, say: Say): OutsideFlow['air'] {
   const air = objectAt(value, 'air', say)
   if (air === null) return { ...AIR }
   unknownKeys(air, ['density', 'viscosity'], 'air.', say)
@@ -167,9 +205,9 @@ function readAir(value: unknown, say: Say): Flow['air'] {
   }
 }
 
-function readReference(value: unknown, say: Say): Flow['reference'] {
+function readReference(value: unknown, say: Say): OutsideFlow['reference'] {
   const reference = objectAt(value, 'reference', say)
-  const none: Flow['reference'] = { area_mm2: null, length_mm: null }
+  const none: OutsideFlow['reference'] = { area_mm2: null, length_mm: null }
   if (reference === null) return none
   unknownKeys(reference, ['area_mm2', 'length_mm'], 'reference.', say)
   for (const key of ['area_mm2', 'length_mm'] as const) {
@@ -181,7 +219,109 @@ function readReference(value: unknown, say: Say): Flow['reference'] {
   return none
 }
 
-const KEYS = ['format', 'type', 'items', 'wind', 'ground', 'air', 'mesh', 'reference', 'note']
+const OUTSIDE_KEYS = ['wind', 'ground', 'reference']
+const THROUGH_KEYS = ['body', 'of_build', 'inlets', 'outlets']
+const COMMON_KEYS = ['format', 'type', 'items', 'air', 'mesh', 'note']
+
+// A face ref: `<item>/<body>/F<n>` or `<item>/<body>/@<name>`, as torno spells one.
+const FACE = /^([^\s/]+)\/([^\s/]+)\/(?:F\d{1,6}|@[A-Za-z_][A-Za-z0-9_.-]*)$/
+const BODY = /^[^\s/]{1,100}$/
+
+/** What the faces read so far say of the item and the body they are of. */
+interface Faces {
+  item: string | null
+  body: string | null
+  /** The one face of another body that has been told. */
+  told: boolean
+  /** Which set each face is in, to say a face is in two. */
+  seen: Map<string, string>
+}
+
+const isLine = (value: unknown, most: number): value is string => typeof value === 'string' && value.length >= 1 && value.length <= most && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value)
+
+function readFaces(value: unknown, at: string, set: string, faces: Faces, say: Say): Ref[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MOST_FACES) {
+    say.error(`${at} must be 1 to ${MOST_FACES} face refs.`)
+    return []
+  }
+  // With no item said right there is nothing to hold a ref to, and that has its own error.
+  if (faces.item === null) return []
+  const read: Ref[] = []
+  for (const ref of value) {
+    const found = typeof ref === 'string' ? FACE.exec(ref) : null
+    if (!found || found[1] !== faces.item) {
+      say.error(`${at}: ${JSON.stringify(ref)} is no face of ${faces.item}, such as "${faces.item}/${faces.body ?? 'air'}/F1".`)
+      continue
+    }
+    if (faces.body !== null && found[2] !== faces.body) {
+      if (!faces.told) say.error(`${at}: ${ref as string} is not of ${faces.body}, the study's body.`)
+      faces.told = true
+      continue
+    }
+    const before = faces.seen.get(ref as string)
+    if (before !== undefined) say.error(`${at}: ${ref as string} is ${before === set ? `listed twice in "${set}"` : `in "${before}" and in "${set}"`}: a face is in one opening only.`)
+    else faces.seen.set(ref as string, set)
+    read.push(ref as Ref)
+  }
+  return read
+}
+
+/** One of the numbers an opening may give: a number in the range, or nothing said. */
+function given(value: Obj, key: 'speed_ms' | 'flow_m3s' | 'pressure_pa', at: string, say: Say): number | null | undefined {
+  const number = value[key]
+  if (number === undefined) return undefined
+  const range: Record<typeof key, [number | null, number]> = { speed_ms: [0, MOST_SPEED_MS], flow_m3s: [0, 1e3], pressure_pa: [null, MOST_PRESSURE_PA] }
+  const [least, most] = range[key]
+  const ok = isNumber(number) && (least === null ? Math.abs(number) <= most : number > least && number <= most)
+  if (ok) return number
+  say.error(
+    key === 'pressure_pa' ? `${at}.pressure_pa must be a number from -${most} to ${most} (Pa, gauge).` : key === 'speed_ms' ? `${at}.speed_ms must be a number over 0, at most ${most} m/s.` : `${at}.flow_m3s must be a number over 0 (m3/s).`
+  )
+  return null
+}
+
+function readOpenings(value: unknown, kind: 'inlets' | 'outlets', faces: Faces, names: Set<string>, say: Say): Opening[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MOST_OPENINGS) {
+    say.error(`${kind} must be a list of 1 to ${MOST_OPENINGS} ${kind}.`)
+    return []
+  }
+  const inlet = kind === 'inlets'
+  const numbers = inlet ? (['speed_ms', 'flow_m3s', 'pressure_pa'] as const) : (['pressure_pa', 'flow_m3s'] as const)
+  return value.flatMap((one, i): Opening[] => {
+    const at = `${kind}[${i}]`
+    if (!isObject(one)) {
+      say.error(`${at} must be an object with a name, faces and ${numbers.join(' or ')}.`)
+      return []
+    }
+    unknownKeys(one, ['name', 'faces', ...(inlet ? ['speed_ms', 'flow_m3s', 'pressure_pa'] : ['pressure_pa', 'flow_m3s', 'speed_ms'])], `${at}.`, say)
+    let name = ''
+    if (!isLine(one.name, NAME_CHARS)) say.error(`${at}.name must be 1 to ${NAME_CHARS} characters on one line.`)
+    else if (names.has(one.name)) say.error(`${at}.name: each opening has a name of its own, and "${one.name}" is taken.`)
+    else name = one.name
+    if (isLine(one.name, NAME_CHARS)) names.add(one.name)
+    const read = readFaces(one.faces, `${at}.faces`, isLine(one.name, NAME_CHARS) ? one.name : at, faces, say)
+    // An outlet has no speed: the key is said and then not read.
+    const wrongSpeed = !inlet && one.speed_ms !== undefined
+    const values = { speed_ms: wrongSpeed ? undefined : given(one, 'speed_ms', at, say), flow_m3s: given(one, 'flow_m3s', at, say), pressure_pa: given(one, 'pressure_pa', at, say) }
+    const said = [...numbers.filter((key) => one[key] !== undefined), ...(wrongSpeed ? ['speed_ms'] : [])]
+    // A number that is wrong has its own error: only a wrong count of them is said here.
+    if (said.length !== 1 || wrongSpeed) say.error(`${at} must give exactly one of ${inlet ? 'speed_ms, flow_m3s or pressure_pa' : 'pressure_pa or flow_m3s'}.`)
+    return [{ name, faces: read, speed_ms: values.speed_ms ?? null, flow_m3s: values.flow_m3s ?? null, pressure_pa: values.pressure_pa ?? null }]
+  })
+}
+
+/** The rules of the openings together: a pressure somewhere, and flows that add up where they are all given. */
+function holdOpenings(inlets: Opening[], outlets: Opening[], say: Say): void {
+  const all = [...inlets, ...outlets]
+  // A list that is not read has its own error; what the rest says of the whole would only repeat it.
+  if (inlets.length === 0 || outlets.length === 0) return
+  if (!all.some((one) => one.pressure_pa !== null)) say.error('At least one opening must give a pressure.')
+  if (all.every((one) => one.flow_m3s !== null)) {
+    const sum = (list: Opening[]): number => list.reduce((total, one) => total + one.flow_m3s!, 0)
+    const [into, out] = [sum(inlets), sum(outlets)]
+    if (Math.abs(into - out) > BALANCE * Math.max(into, out)) say.error(`The flows must add up: ${figure(into * 1000)} l/s go in and ${figure(out * 1000)} l/s come out.`)
+  }
+}
 
 /** What a flow.json says, and what is wrong with it. `text` is the file's, or null when there is none. */
 export function readFlow(text: string | null): { flow: Flow | null; problems: BuildProblem[] } {
@@ -204,12 +344,14 @@ export function readFlow(text: string | null): { flow: Flow | null; problems: Bu
   if (!isObject(file)) return none(`${FLOW_FILE} must be a JSON object.`)
   // One of another format is not to be read by this one's rules.
   if (file.format !== 1) return none(`${FLOW_FILE}: format must be 1.`)
-  if (file.type !== undefined && file.type !== 'outside') return none(`${FLOW_FILE}: Only outside flow is built in this version.`)
-  unknownKeys(file, KEYS, '', say)
+  if (file.type !== undefined && file.type !== 'outside' && file.type !== 'through') return none(`${FLOW_FILE}: type must be "outside" or "through".`)
+  const type = file.type === 'through' ? 'through' : 'outside'
+  const [own, other] = type === 'outside' ? [OUTSIDE_KEYS, THROUGH_KEYS] : [THROUGH_KEYS, OUTSIDE_KEYS]
+  unknownKeys(file, [...COMMON_KEYS, ...own, ...other], '', say)
+  // A key of the other type is no unknown key: it is refused, saying whose it is.
+  for (const key of other) if (file[key] !== undefined) say.error(`${key} belongs to a study of type "${type === 'outside' ? 'through' : 'outside'}"; this one is ${type}.`)
 
-  const items = readItems(file.items, say)
-  const ground = readGround(file.ground, say)
-  const wind = readWind(file.wind, ground !== null, say)
+  const items = readItems(file.items, say, type === 'through' ? 1 : MOST_ITEMS)
   const air = readAir(file.air, say)
   let mesh: MeshName = 'quick'
   if (file.mesh !== undefined) {
@@ -217,15 +359,33 @@ export function readFlow(text: string | null): { flow: Flow | null; problems: Bu
     if (named) mesh = named
     else say.error(`mesh must be one of ${MESHES.join(', ')}.`)
   }
-  const reference = readReference(file.reference, say)
   const { note } = file
   if (note !== undefined && (typeof note !== 'string' || note.length > NOTE_CHARS)) say.error(`note must be text of at most ${NOTE_CHARS} characters.`)
+  const noted = typeof note === 'string' ? { note } : {}
 
-  if (failed || wind === null) return { flow: null, problems }
-  return {
-    flow: { type: 'outside', items, wind, ground, air, mesh, reference, ...(typeof note === 'string' ? { note } : {}) },
-    problems
+  if (type === 'through') {
+    const item = items.length === 1 ? items[0]! : null
+    let body: string | null = null
+    if (typeof file.body === 'string' && BODY.test(file.body)) body = file.body
+    else say.error('body must be the name of a body of the item, the air\'s own shape, such as "air".')
+    const { of_build } = file
+    const built = of_build === undefined || of_build === null ? null : of_build
+    if (built !== null && !(Number.isSafeInteger(built) && (built as number) >= 1)) say.error('of_build must be a whole number of at least 1.')
+    const faces: Faces = { item, body, told: false, seen: new Map() }
+    const names = new Set<string>()
+    const inlets = readOpenings(file.inlets, 'inlets', faces, names, say)
+    const outlets = readOpenings(file.outlets, 'outlets', faces, names, say)
+    holdOpenings(inlets, outlets, say)
+    if (built === null && item !== null) say.warning(`no of_build: tunel took the build of ${item} it first solves as the build these faces are of.`)
+    if (failed) return { flow: null, problems }
+    return { flow: { type: 'through', items, body: body!, of_build: built as number | null, inlets, outlets, air, mesh, ...noted }, problems }
   }
+
+  const ground = readGround(file.ground, say)
+  const wind = readWind(file.wind, ground !== null, say)
+  const reference = readReference(file.reference, say)
+  if (failed || wind === null) return { flow: null, problems }
+  return { flow: { type: 'outside', items, wind, ground, air, mesh, reference, ...noted }, problems }
 }
 
 /** A flow.json for new items: the whole file, with a wind of 100 km/h from straight ahead along x and the quick mesh. */
