@@ -1,8 +1,9 @@
-import { lstatSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type MainHost, parseManifest, type ReadinessCheck, SDK_VERSION } from '@molda/sdk'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import manifest from '../toolkit.json'
 import { activate, deactivate } from './index'
 import { MAKE } from './ready'
@@ -11,9 +12,17 @@ import { type RawSpec, testEngine } from './testEngine'
 const FAKE = fileURLToPath(new URL('../test/fake-engine.mjs', import.meta.url))
 const TOOLKIT = fileURLToPath(new URL('..', import.meta.url))
 
+/** The cache folder of a fake host: the real one is `<MOLDA's cache>/toolkits/<id>/`. */
+let cacheRoot: string
+
+beforeEach(() => {
+  cacheRoot = mkdtempSync(join(tmpdir(), 'molda-tunel-index-'))
+})
+
 afterEach(async () => {
   await deactivate()
   vi.unstubAllEnvs()
+  rmSync(cacheRoot, { recursive: true, force: true })
 })
 
 describe('the manifest', () => {
@@ -75,13 +84,22 @@ function fakeHost(api: unknown = { api: 1 }) {
   const handled: string[] = []
   const contributed: unknown[] = []
   const kinds: string[] = []
+  const logged: string[] = []
   const sync = vi.fn(async (_spec: { project: string }, say: (line: string) => void) => say('Resolved'))
   const uv = vi.fn(async () => ({ found: true, version: '0.9.1' }))
   const environment = vi.fn(async () => ({ made: false, current: false, dir: '/nowhere' }))
   let check!: () => Promise<ReadinessCheck[]>
-  const host = {
+  const members = {
     toolkit: { id: 'tunel', dir: TOOLKIT, version: '0.1.0' },
     use: (id: string) => (id === 'torno' ? api : null),
+    log: (message: string) => void logged.push(message),
+    cache: {
+      dir: async (...names: string[]) => {
+        const dir = join(cacheRoot, ...names)
+        mkdirSync(dir, { recursive: true })
+        return dir
+      }
+    },
     items: { registerKind: (kind: { kind: string }) => void kinds.push(kind.kind) },
     ui: { handle: (op: string) => void handled.push(op), send: vi.fn() },
     tools: { register: (tool: { name: string }) => void tools.push(tool.name) },
@@ -105,8 +123,21 @@ function fakeHost(api: unknown = { api: 1 }) {
       environment,
       sync
     }
-  } as unknown as MainHost
-  return { host, actions, optional, specs, sync, uv, environment, tools, handled, contributed, kinds, check: () => check() }
+  }
+  // A member of the SDK's host that this fake does not have is an error at once, in words, never a quiet undefined: a
+  // call of one that is not there must fail the test that makes it.
+  const host = new Proxy(members, {
+    get(target, key, receiver) {
+      if (typeof key === 'symbol' || key in target) return Reflect.get(target, key, receiver)
+      throw new Error(`the fake host has no \`${key}\`: add it to fakeHost, as the SDK's MainHost has it`)
+    }
+  }) as unknown as MainHost
+  return { host, logged, actions, optional, specs, sync, uv, environment, tools, handled, contributed, kinds, check: () => check() }
+}
+
+/** Lets the work `activate` starts in the background end. */
+async function settle(): Promise<void> {
+  await deactivate()
 }
 
 describe('activate', () => {
@@ -122,6 +153,33 @@ describe('activate', () => {
     expect(tools).toEqual(['result', 'studies', 'rebuild'])
     expect(handled.sort()).toEqual(['rebuild', 'study'])
     expect(contributed).toHaveLength(1)
+  })
+
+  it('clears the cases a killed run left, at once, and logs nothing of it', async () => {
+    const { host, logged } = fakeHost()
+    const left = join(cacheRoot, 'cases', 'case-1')
+    mkdirSync(left, { recursive: true })
+    writeFileSync(join(left, 'points'), 'x')
+    activate(host)
+    await settle()
+    expect(existsSync(left)).toBe(false)
+    expect(logged).toEqual([])
+  })
+
+  it('writes to the app\'s log with host.log when the cases cannot be cleared, and goes on', async () => {
+    const { host, logged, kinds } = fakeHost()
+    // A file where the folder of cases should be: the folder cannot be made.
+    writeFileSync(join(cacheRoot, 'cases'), 'in the way')
+    activate(host)
+    await settle()
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toMatch(/^tunel: its cases could not be cleared: /)
+    expect(kinds).toEqual(['flow'])
+  })
+
+  it('fails at once for a member the fake host lacks, so a slip like a missing host.log fails a test', () => {
+    const { host } = fakeHost()
+    expect(() => (host as unknown as { nothing: unknown }).nothing).toThrow('the fake host has no `nothing`')
   })
 
   it('registers its readiness, the lock check optional, and the action that makes the environment', async () => {
