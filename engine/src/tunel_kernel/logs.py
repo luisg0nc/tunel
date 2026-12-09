@@ -30,6 +30,8 @@ _TIME = re.compile(r"^Time = (\S+)\s*$")
 _RESIDUAL = re.compile(r"Solving for (\w+), Initial residual = ([^,\s]+),")
 _TOTAL = re.compile(r"^\s*Total\s*:\s*\(([^)]*)\)")
 _CELLS = re.compile(r"^\s*cells:\s+(\d+)\s*$")
+#: A row of checkMesh's table of the patches that kept faces: its name, faces and points.
+_PATCH_ROW = re.compile(r"^\s*([^\s\"]+)\s+(\d+)\s+(\d+)\s")
 _LAYER_ROW = re.compile(r"^(\S+)\s+(\d+)\s+(\d+)\s+([-+.\deE]+)\s+([-+.\deE]+)\s+([-+.\deE]+)\s*$")
 _NOT_A_NUMBER = re.compile(r"Initial residual = [-+]?(nan|inf)", re.IGNORECASE)
 #: A floating point fault: the handler in the program's stack trace, or the launcher's word that a rank died of it. Not
@@ -65,6 +67,9 @@ class Progress:
     _totals: dict[str, float] = field(default_factory=dict)
     _forces_next: bool = False
     _layer_table: int = 0
+    #: Of checkMesh's table, the faces each patch kept. It lists only those that kept some.
+    patches: dict[str, int] = field(default_factory=dict)
+    _patch_table: bool = False
 
     def now(self) -> tuple[str, str, float]:
         return self.stage, self.line, self.fraction
@@ -104,6 +109,16 @@ class Progress:
             return None
         if "overall thickness" in line:
             self._layer_table = 1
+            return None
+        if "Checking patch topology" in line:
+            self._patch_table = True
+            self.patches = {}
+            return None
+        if self._patch_table:
+            if not line.strip():
+                self._patch_table = False
+            elif row := _PATCH_ROW.match(line):
+                self.patches[row.group(1)] = int(row.group(2))
             return None
         if self.stage == "mesh":
             for words, fraction, said in PHASES:

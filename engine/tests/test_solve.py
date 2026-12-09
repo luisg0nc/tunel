@@ -29,10 +29,12 @@ DRAG = 0.5 * 1.225 * 27.8**2 * 0.01 * 1.05
 class StandIn:
     """The programs of a run. `diverge_at` makes the solver's residuals run away there."""
 
-    def __init__(self, diverge_at=None, fail=None, layers=True, yplus=True, cloud=True, p_inf=0.0):
+    def __init__(self, diverge_at=None, fail=None, layers=True, yplus=True, cloud=True, p_inf=0.0, patches=None):
         self.diverge_at = diverge_at
         #: The free stream's pressure (over density), which the whole box carries: only the outlet is held at 0.
         self.p_inf = p_inf
+        #: checkMesh's table of the patches that kept faces, as lines; None prints none.
+        self.patches = patches
         self.fail = fail
         #: Whether the mesher prints its table of layers, whether the solver writes y+, and the sampled air.
         self.layers = layers
@@ -57,6 +59,8 @@ class StandIn:
                 on_line(line)
         elif name == "checkMesh":
             on_line("    cells:            512340")
+            for line in self.patches or []:
+                on_line(line)
             on_line("Mesh OK.")
         elif name == "simpleFoam":
             self.solve(Path(cwd), on_line)
@@ -426,3 +430,23 @@ def test_the_pressure_coefficient_is_taken_from_the_free_stream_s_pressure(tmp_p
     assert raised["forces"] == still["forces"]
     assert np.allclose(np.frombuffer(raised_probe, "<f4"), np.frombuffer(still_probe, "<f4"), atol=1e-4)
     assert raised_air == still_air
+
+
+def test_a_mesh_that_kept_no_face_of_the_box_is_a_mesh_failure(tmp_path, write_job, solver_dir, stand_in, cubes):
+    """As v2512 does it: with the point it keeps the cells round inside a part, the mesher keeps the part's inside, and
+    checkMesh lists no face of the box. Unchecked, the solver then stopped with words of its own about a reference cell."""
+    table = (Path(__file__).parent / "samples" / "v2512" / "checkMesh.patches.inside.log").read_text().splitlines()
+    ran = stand_in(patches=table)
+    job, out = a_solve(tmp_path, write_job, solver_dir)
+    with pytest.raises(EngineError) as error:
+        engine.solve(job, out)
+    assert (error.value.code, error.value.at) == ("mesh", "mesh")
+    assert error.value.message == "The mesh kept the inside of a part, not the air round it."
+    assert "potentialFoam" not in ran.ran and cases_in(job) == []
+
+
+def test_a_mesh_that_kept_the_box_s_faces_solves(tmp_path, write_job, solver_dir, stand_in, cubes):
+    table = (Path(__file__).parent / "samples" / "v2512" / "checkMesh.patches.air.log").read_text().splitlines()
+    stand_in(patches=table)
+    job, out = a_solve(tmp_path, write_job, solver_dir)
+    assert engine.solve(job, out)["settled"] == "settled"

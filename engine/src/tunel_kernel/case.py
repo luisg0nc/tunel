@@ -44,6 +44,8 @@ PITCHED = 1e-6
 CONSTRAINT_TYPES = '"caseDicts/setConstraintTypes"'
 
 PATCH_ALL = '"part_.*"'
+#: The faces of an outside study's box, as patches: all but the ground.
+FAR_FACES = ("inlet", "outlet", "sides", "top", "bottom")
 #: The function object of an outside study that averages the pressure over the inlet: the free stream's.
 FREESTREAM = "freestream"
 

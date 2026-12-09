@@ -121,6 +121,19 @@ def _air(post: Path, made: case.Case, log: Path) -> tuple[np.ndarray, np.ndarray
         return np.full((count, 3), np.nan), np.full(count, np.nan), np.zeros(count, dtype=bool)
 
 
+def _wrong_air(job: Job, patches: dict[str, int]) -> str | None:
+    """Whether the mesher kept the wrong air, by checkMesh's table of the patches that kept faces: the mesher keeps the
+    region round its point whatever it is, and the solver's own words for it are of something else. Outside, the box's
+    faces must keep some; through, the block's none. Nothing is said where no table was read."""
+    if not patches:
+        return None
+    if job.through:
+        return "The mesh kept the air outside the body, not the air inside it." if patches.get(case.OUTSIDE, 0) else None
+    if not any(patches.get(face, 0) for face in case.FAR_FACES):
+        return "The mesh kept the inside of a part, not the air round it."
+    return None
+
+
 def _free_stream(post: Path, log: Path) -> float:
     """The free stream's pressure (over density): the inlet's mean at the last iteration. Only the outlet is held at 0,
     so the free stream carries the losses of the whole box. Where the solver wrote none, 0, and `run.log` says so."""
@@ -226,6 +239,8 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
                 broken = next((line.strip() for line in tail if _BROKEN.match(line)), None)
                 if broken or progress.cells == 0:
                     raise EngineError("mesh", f"The mesh failed its check: {broken or 'it has no cells'}", "mesh")
+                if wrong := _wrong_air(job, progress.patches):
+                    raise EngineError("mesh", wrong, "mesh")
         seconds["solve"] = time.monotonic() - solve_started
 
         tell(("read", "Reading the results", STAGES["solve"]), now=True)

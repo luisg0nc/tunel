@@ -151,3 +151,13 @@ def test_v2512_s_fatal_error_is_a_crash_with_its_words():
 def test_mpi_s_words_for_too_few_slots_are_a_crash():
     code, message = failure(sample("slots.log"))
     assert code == "crash" and "There are not enough slots available" in message
+
+
+def test_check_mesh_s_table_says_the_faces_each_patch_kept():
+    progress = Progress(cap=500, direction=(-1, 0, 0))
+    progress.step("mesh", "checkMesh")
+    for name, kept in (("air", {"inlet": 2024, "outlet": 2024, "sides": 6864, "top": 3588, "bottom": 3588, "part_cube": 32854}),
+                       ("inside", {"part_cube": 32776})):
+        for line in sample(f"checkMesh.patches.{name}.log"):
+            progress.feed(line)
+        assert progress.patches == kept, name
