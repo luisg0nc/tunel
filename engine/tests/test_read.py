@@ -106,3 +106,34 @@ def test_y_plus_over_the_items_patches_at_the_newest_time(tmp_path):
 
 def test_no_y_plus_is_none(tmp_path):
     assert read.yplus(tmp_path, re.compile(r"part_.*")) is None
+
+
+# What ESI's v2512 wrote in a real run of a 100 mm cube, cut to a few rows ---------------------------------------------
+
+SAMPLES = __import__("pathlib").Path(__file__).parent / "samples" / "v2512"
+
+
+def test_v2512_s_skin_has_the_time_as_field_data_before_its_points(tmp_path):
+    """The writer puts the time first, as a FIELD of the whole data set, and then both fields of the cells in one file."""
+    points, triangles, fields = read.vtk_surface(SAMPLES / "skin.vtk")
+    assert points.shape == (4, 3) and triangles.tolist() == [[0, 1, 3], [1, 2, 3]]
+    assert fields["p"].tolist() == [-129.37886, -129.37886]
+    assert fields["wallShearStress"].shape == (2, 3)
+    assert "TimeValue" not in fields
+
+
+def test_v2512_s_force_and_moment_files(tmp_path):
+    (tmp_path / "0").mkdir()
+    for name in ("force.dat", "moment.dat"):
+        (tmp_path / "0" / name).write_text((SAMPLES / name).read_text())
+    found = read.forces(tmp_path)
+    assert found["iterations"].tolist() == [1, 2, 3]
+    assert found["force"][0].tolist() == [-3.5628953, -0.0115960663, -0.0684751349]
+    assert found["moment"][2].tolist() == [-1.51402229e-05, 2.3202894e-03, 4.07536789e-04]
+
+
+def test_v2512_s_y_plus_file_says_the_last_time_twice(tmp_path):
+    (tmp_path / "0").mkdir()
+    (tmp_path / "0" / "yPlus.dat").write_text((SAMPLES / "yPlus.dat").read_text())
+    told = read.yplus(tmp_path, re.compile(r"part_.*"))
+    assert told == pytest.approx({"min": 0.686793426, "mean": 12.4559847, "max": 39.159002})
