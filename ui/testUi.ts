@@ -4,11 +4,11 @@
 import type { BuildState } from '@molda/sdk'
 import type { Layer, LayerContext, LayerPointer, UiHost, ViewContext } from '@molda/sdk/ui'
 import * as THREE from 'three'
-import { FRAMES, RESULT, STAND } from '../main/testResult'
+import { FRAMES, RESULT, STAND, THROUGH_RESULT } from '../main/testResult'
 import type { ProbeAnswer } from '../main/probe'
-import type { FlowShown } from '../main/window'
-import type { KeptResult } from '../main/solved'
-import { trustWords, verdictOf } from '../main/words'
+import type { FlowShown, ThroughDrawn } from '../main/window'
+import type { KeptResult, KeptThrough } from '../main/solved'
+import { throughTrustWords, throughVerdictOf, trustWords, verdictOf } from '../main/words'
 
 export const PROJECT = { id: 'p1', dir: '/p', name: 'wind' }
 const ITEM = { id: 's1', toolkit: 'tunel', kind: 'flow' }
@@ -31,6 +31,35 @@ export const shown = (build = 3, more: Partial<FlowShown> = {}, result: KeptResu
     cp: { min: RESULT.pressure.cp_min, max: 1 },
     trust: trustWords(result),
     newest: true
+  },
+  outOfDate: null,
+  ...more
+})
+
+const { ramp: _throughRamp, ...KEPT_THROUGH_RESULT } = THROUGH_RESULT
+export const KEPT_THROUGH: KeptThrough = KEPT_THROUGH_RESULT
+
+/** What the main side answers of a study of air through a part: `drawn` is null and `through` is set. */
+export const throughShown = (build = 3, more: Partial<FlowShown> = {}, result: KeptThrough = KEPT_THROUGH, drawn: Partial<ThroughDrawn> = {}): FlowShown => ({
+  drawn: null,
+  through: {
+    build,
+    verdict: throughVerdictOf(result),
+    result,
+    parts: { manifold: 12 },
+    places: [
+      { name: 'in', kind: 'inlet', area_mm2: 1963.5, centre: [0, 0, 50], normal: [-1, 0, 0] },
+      { name: 'left', kind: 'outlet', area_mm2: 1200, centre: [400, -50, 50], normal: [0, -1, 0] },
+      { name: 'right', kind: 'outlet', area_mm2: 1100, centre: [400, 50, 50], normal: [0, 1, 0] }
+    ],
+    ramp: THROUGH_RESULT.ramp,
+    legend: { min: -12, max: 63.5 },
+    up: [0, 0, 1],
+    direction: [1, 0, 0],
+    views: [{ name: 'friction', label: 'Friction' }, { name: 'lines', label: 'Flow lines' }],
+    trust: throughTrustWords(result),
+    newest: true,
+    ...drawn
   },
   outOfDate: null,
   ...more

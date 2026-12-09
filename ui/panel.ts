@@ -4,10 +4,10 @@
 // an item moves. In Compare each side draws its own build and says nothing of the project as it is now.
 
 import type { UiHost, ViewContext } from '@molda/sdk/ui'
-import type { FlowChanges, FlowSide } from '../main/diff'
+import type { FlowChanges, FlowSide, ThroughChanges, ThroughSide } from '../main/diff'
 import type { Forces } from '../main/protocol'
-import type { FlowShown } from '../main/window'
-import { aheadWords, figure, groundWords, kmh, liftWords, SIDE_WORDS, signed } from '../main/words'
+import type { FlowShown, ThroughDrawn } from '../main/window'
+import { aheadWords, figure, flowIn, groundWords, kmh, liftWords, SIDE_WORDS, signed } from '../main/words'
 
 const CSS = `
 .tunel-result {
@@ -62,6 +62,9 @@ const CSS = `
   font-weight: 600;
   border-bottom: 0;
 }
+.tunel-result table.tunel-openings tr:last-child td:not(:first-child) {
+  font-weight: 400;
+}
 .tunel-result td.tunel-differs {
   font-weight: 700;
   color: var(--ink);
@@ -91,6 +94,31 @@ const HEAD = ['', 'Drag', 'Lift or downforce', `Side (${SIDE_WORDS})`, 'Cd', 'Cl
 function rowOf(name: string, f: Forces): string[] {
   const { word, n } = liftWords(f.lift_n)
   return [name, `${figure(f.drag_n)} N`, `${word} ${figure(n)} N`, `${signed(f.side_n)} N`, figure(f.cd), figure(f.cl)]
+}
+
+const OPENING_HEAD = ['', 'Flow', 'Speed', 'Pressure', 'Share']
+
+type Opening = ThroughSide['openings'][number]
+
+/** One row of the openings' table: the name and kind, then the numbers a person reads. */
+const openingRow = ({ name, kind, flow_l_s, speed_ms, pressure_pa, share }: Opening): string[] => [
+  `${name} (${kind})`,
+  `${figure(flow_l_s)} l/s`,
+  `${figure(speed_ms)} m/s`,
+  `${figure(pressure_pa)} Pa`,
+  share === null ? '' : `${figure(share * 100)}%`
+]
+
+const isThroughSide = (value: unknown): value is ThroughSide => {
+  const side = value as Partial<ThroughSide> | null | undefined
+  return typeof side?.number === 'number' && typeof side.drop_pa === 'number' && Array.isArray(side.openings)
+}
+
+/** In Compare of two studies of air through a part, the side that is not this one; null where `diff` gave none to read. */
+function otherThrough(compare: ViewContext['compare']): ThroughSide | null {
+  const data = compare?.data as Partial<ThroughChanges> | null | undefined
+  if (!compare || data?.through !== true || !isThroughSide(data.from) || !isThroughSide(data.to)) return null
+  return compare.side === 'from' ? data.to : data.from
 }
 
 const isSide = (value: unknown): value is FlowSide => {
@@ -154,7 +182,7 @@ function mount(host: UiHost, el: HTMLElement, ctx: ViewContext): () => void {
   const sides = sidesOf(ctx.compare)
 
   /** The choice of what the item's own view draws, which the person makes here: pressure, friction or flow lines. */
-  function views(drawn: Drawn): HTMLElement | null {
+  function views(drawn: { views: Array<{ name: string; label: string }> }): HTMLElement | null {
     // Compare draws the main content on both sides, whatever is chosen.
     if (ctx.compare || drawn.views.length === 0) return null
     const group = make('div', '', 'tunel-views')
@@ -225,7 +253,83 @@ function mount(host: UiHost, el: HTMLElement, ctx: ViewContext): () => void {
     return grid
   }
 
+  /** The openings of a build of air through a part, one row each, with what differs from the other side of Compare in bold. */
+  function openings(drawn: ThroughDrawn, other: ThroughSide | null): HTMLElement {
+    const { result } = drawn
+    const grid = make('table', '', 'tunel-openings')
+    const head = make('tr')
+    for (const cell of OPENING_HEAD) head.append(make('th', cell))
+    const top = make('thead')
+    top.append(head)
+    grid.append(top)
+    const rows = make('tbody')
+    const mine: Opening[] = result.openings.map((one) => ({
+      name: one.name,
+      kind: one.kind,
+      flow_l_s: one.flow_m3s * 1000,
+      speed_ms: one.speed_ms,
+      pressure_pa: one.pressure_pa,
+      total_pa: one.total_pa,
+      share: one.kind === 'outlet' ? (result.split[one.name] ?? null) : null
+    }))
+    for (const one of mine) {
+      const cells = openingRow(one)
+      const against = other?.openings.find((there) => there.name === one.name)
+      const was = against ? openingRow(against) : null
+      // An opening the other side has not is said in its name; a row with nothing to be set against stays plain.
+      if (other && !against) cells[0] = `${cells[0]} (not in #${other.number})`
+      const row = make('tr')
+      cells.forEach((cell, at) => row.append(make('td', cell, was && at > 0 && was[at] !== cell ? 'tunel-differs' : '')))
+      rows.append(row)
+    }
+    // An opening that only the other side has: a row that says so, so that the two tables list the same openings.
+    if (other) {
+      for (const there of other.openings) {
+        if (mine.some((one) => one.name === there.name)) continue
+        const row = make('tr')
+        row.append(make('td', there.name))
+        const gone = make('td', `not in #${drawn.build}`, 'tunel-gone')
+        gone.colSpan = OPENING_HEAD.length - 1
+        row.append(gone)
+        rows.append(row)
+      }
+    }
+    grid.append(rows)
+    return grid
+  }
+
+  function drawThrough(shown: FlowShown, drawn: ThroughDrawn): void {
+    const stale = ctx.compare ? null : shown.outOfDate
+    const now = JSON.stringify([shown, stale])
+    if (now === onShow) return
+    onShow = now
+    chosen = null
+    const other = otherThrough(ctx.compare)
+    const { result } = drawn
+    const switches = views(drawn)
+    const list = make('dl')
+    const dropAgainst = other && figure(other.drop_pa) !== figure(result.drop_pa)
+    const flow = flowIn(result.openings) * 1000
+    const lines: Array<[string, string, boolean]> = [
+      ['Pressure drop', `${figure(result.drop_pa)} Pa`, Boolean(dropAgainst)],
+      ['Flow in', `${figure(flow)} l/s`, Boolean(other && figure(other.flow_l_s) !== figure(flow))],
+      ['Reynolds number', figure(result.reynolds), false],
+      ['Part', Object.entries(drawn.parts).map(([id, build]) => `${id} #${build}`).join(', '), false]
+    ]
+    for (const [name, value, differs] of lines) list.append(make('dt', name), make('dd', value, differs ? 'tunel-differs' : ''))
+    body.replaceChildren(
+      make('p', drawn.verdict, 'tunel-verdict'),
+      ...(switches === null ? [] : [switches]),
+      ...(stale === null ? [] : [make('p', `Out of date: ${stale}.`, 'tunel-stale'), again()]),
+      list,
+      openings(drawn, other),
+      ...(other ? [make('p', `In bold: what differs from #${other.number}.`, 'tunel-quiet')] : []),
+      ...drawn.trust.map((line) => make('p', line, 'tunel-quiet'))
+    )
+  }
+
   function draw(shown: FlowShown): void {
+    if (shown.through) return drawThrough(shown, shown.through)
     const { drawn } = shown
     if (!drawn) return say('Nothing built yet.')
     // In Compare a side is a build of its own, and a press would change what one side of the comparison shows.

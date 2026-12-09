@@ -39,7 +39,8 @@ describe('what changed between two solves of air through a part', () => {
     expect(data.from).toMatchObject({ number: 1, settled: 'settled', mesh: 'normal', flow_l_s: 0.6 })
     expect(data.from.drop_pa).toBeCloseTo(54.4875, 4)
     expect(data.to.openings.map((one) => one.name)).toEqual(['in', 'left', 'right'])
-    expect(data.to.openings[1]).toMatchObject({ kind: 'outlet', flow_l_s: 0.15 })
+    expect(data.to.openings[1]).toMatchObject({ kind: 'outlet', flow_l_s: 0.15, share: 0.5 })
+    expect(data.to.openings[0]!.share).toBeNull()
   })
 
   it('says nothing of what is the same, and that all is when it is', async () => {

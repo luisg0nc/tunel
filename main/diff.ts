@@ -30,7 +30,8 @@ export interface ThroughSide {
   drop_pa: number
   /** The flow into the inlets, l/s. */
   flow_l_s: number
-  openings: Array<Pick<OpeningResult, 'name' | 'kind' | 'speed_ms' | 'pressure_pa' | 'total_pa'> & { flow_l_s: number }>
+  /** `share` is an outlet's part of what leaves, 0 to 1; null for an inlet. */
+  openings: Array<Pick<OpeningResult, 'name' | 'kind' | 'speed_ms' | 'pressure_pa' | 'total_pa'> & { flow_l_s: number; share: number | null }>
 }
 
 /** What `diff` answers in `data` for two solves of air through a part: `through` tells it from `FlowChanges`. */
@@ -128,7 +129,7 @@ const sideOf = ({ number, result }: ThroughRead): ThroughSide => ({
   mesh: result.mesh.name,
   drop_pa: result.drop_pa,
   flow_l_s: flowIn(result.openings) * 1000,
-  openings: result.openings.map(({ name, kind, speed_ms, pressure_pa, total_pa, flow_m3s }) => ({ name, kind, speed_ms, pressure_pa, total_pa, flow_l_s: flow_m3s * 1000 }))
+  openings: result.openings.map(({ name, kind, speed_ms, pressure_pa, total_pa, flow_m3s }) => ({ name, kind, speed_ms, pressure_pa, total_pa, flow_l_s: flow_m3s * 1000, share: kind === 'outlet' ? (result.split[name] ?? null) : null }))
 })
 
 /** The change from `from` to `to` of two studies of air through a part: the drop first, then the flow, each opening, the mesh and the parts. */
