@@ -80,7 +80,11 @@ describe('airDirection', () => {
   })
 
   it('tips by pitch: a positive pitch lifts the nose, so the air comes from below and goes up', () => {
-    close(airDirection(wind([1, 0, 0], 0, 30)), [-Math.cos(Math.PI / 6), 0, -Math.sin(Math.PI / 6)], 12)
+    close(airDirection(wind([1, 0, 0], 0, 30)), [-Math.cos(Math.PI / 6), 0, Math.sin(Math.PI / 6)], 12)
+    // Whichever way the thing goes along the ground, and with a negative pitch the air comes from above.
+    close(airDirection(wind([0, 1, 0], 0, 30)), [0, -Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)], 12)
+    close(airDirection(wind([-1, 0, 0], 0, -20)), [Math.cos(Math.PI / 9), 0, -Math.sin(Math.PI / 9)], 12)
+    close(airDirection(wind([1, 0, 0], 90, 30)), [0, -Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)], 9)
   })
 
   it('is a unit vector, also for a thing that travels straight up in free air', () => {

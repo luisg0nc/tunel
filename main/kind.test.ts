@@ -98,6 +98,40 @@ describe('a good build', () => {
     expect(JSON.parse(readFileSync(join(out, 'job.json'), 'utf8'))).toEqual(job)
   })
 
+  it('gives the engine a folder of cases in the cache, outside the build, and the time left of 235 minutes less a minute', async () => {
+    log()
+    const { out } = await r.build()
+    const { job } = solves()[0]!
+    expect(job.work_dir).toBe(join(r.root, 'cache', 'tunel', 'cases'))
+    expect(job.work_dir.startsWith(out)).toBe(false)
+    expect(job.run_s).toBeLessThanOrEqual(14_040)
+    expect(job.run_s).toBeGreaterThan(14_000)
+  })
+
+  it('takes what the STEP files took out of the time of the solve', async () => {
+    log()
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now')
+    let calls = 0
+    // The build reads the clock once as it begins and once before it writes the job: 40 minutes apart.
+    clock.mockImplementation(() => (calls++ === 0 ? now : now + 40 * 60_000))
+    await r.build()
+    clock.mockRestore()
+    expect(solves()[0]!.job.run_s).toBe(14_040 - 2400)
+  })
+
+  it('does not start a solve when the STEP files left under a minute, and says so', async () => {
+    log()
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now')
+    let calls = 0
+    clock.mockImplementation(() => (calls++ === 0 ? now : now + (14_100 - 30) * 1000))
+    const answer = await r.build()
+    clock.mockRestore()
+    expect(solves()).toHaveLength(0)
+    expectFailed(answer.answer, 'timeout', /no time left/)
+  })
+
   it('turns the air by yaw: ahead x with yaw 45 goes along -x then -y', async () => {
     log()
     r.write({ ...FLOW, wind: { ...FLOW.wind, yaw_deg: 45 } })

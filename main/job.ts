@@ -7,13 +7,21 @@ import type { Job } from './protocol'
 import type { Flow } from './study'
 
 /**
- * What the engine has for a solve, in seconds: 235 minutes, inside the 240 a build of this kind is given, so that the
- * engine's own words of a timeout come first.
+ * A build has 240 minutes (`limitMinutes`), and its solve is to end by this many seconds after the build began, so that
+ * the engine's own words of a timeout come before the host's stop. What torno's STEP files took comes out of it.
  */
-export const RUN_S = 14_100
+export const DEADLINE_S = 14_100
+/** What is kept back of the deadline, for the engine to say its words and the build to answer. */
+export const GRACE_S = 60
 
-/** `frames` and `steps` are by item id, for each of the study's items. */
-export function jobOf(flow: Flow, frames: Record<string, Frame>, steps: Record<string, string>, threads: number): Job {
+/** The seconds a solve is given when the build began `elapsed_s` ago; under `GRACE_S` there is no point in starting one. */
+export const runSeconds = (elapsed_s: number): number => Math.floor(DEADLINE_S - elapsed_s - GRACE_S)
+
+/**
+ * `frames` and `steps` are by item id, for each of the study's items. `run_s` is what the engine has for the solve and
+ * `work_dir` where it makes its case.
+ */
+export function jobOf(flow: Flow, frames: Record<string, Frame>, steps: Record<string, string>, threads: number, run_s: number, work_dir: string): Job {
   const first = frames[flow.items[0]!]!
   return {
     protocol: 1,
@@ -27,7 +35,8 @@ export function jobOf(flow: Flow, frames: Record<string, Frame>, steps: Record<s
     mesh: flow.mesh,
     reference: { ...flow.reference },
     threads,
-    run_s: RUN_S,
+    run_s,
+    work_dir,
     solver_dir: null
   }
 }

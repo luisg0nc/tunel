@@ -34,6 +34,8 @@ export interface Job {
   reference: { area_mm2: number | null; length_mm: number | null }
   threads: number
   run_s: number
+  /** The folder the engine makes its case in: outside the build's folder, which the host keeps. */
+  work_dir: string
   /** null: the engine looks for the install itself. */
   solver_dir: string | null
 }

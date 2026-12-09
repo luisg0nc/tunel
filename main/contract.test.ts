@@ -64,15 +64,24 @@ describe('the job the engine reads', () => {
   const made = (): ReturnType<typeof jobOf> => {
     const { flow, problems } = readFlow(JSON.stringify({ format: 1, items: ['body', 'wing'], wind: { speed_ms: 27.8, ahead: [1, 0, 0] }, ground: { at: 'lowest', moving: true }, mesh: 'quick' }))
     expect(problems).toEqual([])
-    return jobOf(flow!, frames, steps, 8)
+    return jobOf(flow!, frames, steps, 8, 14_100, '/cache/tunel/cases')
   }
 
-  it.skipIf(!has('job.outside.json'))('has the keys of the engine\'s job at every level, and no other', () => {
-    expect(shapeOf(made())).toEqual(shapeOf(json('job.outside.json')))
+  /** A job less its work folder, which is where this computer keeps its cases and no part of the contract's values. */
+  const apart = (job: object): Record<string, unknown> => {
+    const { work_dir: _folder, ...rest } = job as Record<string, unknown>
+    return rest
+  }
+
+  it.skipIf(!has('job.outside.json'))("has the keys of the engine's job at every level, and no other", () => {
+    const theirs = json('job.outside.json')
+    // The engine's fixture names the folder too, once it has it: then it is held to it like any other key.
+    expect(shapeOf('work_dir' in theirs ? made() : apart(made()))).toEqual(shapeOf(theirs))
+    expect(typeof made().work_dir).toBe('string')
   })
 
-  it.skipIf(!has('job.outside.json'))("is the engine's job for the same study, value for value", () => {
-    expect(JSON.parse(JSON.stringify(made()))).toEqual(json('job.outside.json'))
+  it.skipIf(!has('job.outside.json'))("is the engine's job for the same study, value for value but the work folder's", () => {
+    expect(apart(JSON.parse(JSON.stringify(made())))).toEqual(apart(json('job.outside.json')))
   })
 
   it('can say its own shape, so that the check above is no empty one', () => {

@@ -76,13 +76,14 @@ const unit = (v: Vec3): Vec3 => {
 /**
  * The unit vector the air moves along, in the project's frame: the opposite of the way the thing travels. The thing's
  * way is `ahead` turned by `yaw_deg` about the project's up (positive is counter-clockwise seen from above), then tipped
- * by `pitch_deg` about the horizontal across it (positive lifts the nose, so the air comes from a little below).
+ * by `pitch_deg` about the horizontal across it. A positive pitch lifts the nose, so the air comes from a little below and
+ * has a part along +z; a negative one brings it from above.
  */
 export function airDirection({ ahead, yaw_deg, pitch_deg }: Flow['wind']): Vec3 {
   const yawed = turned(ahead, [0, 0, 1], radians(yaw_deg))
   // Straight up has no across: any horizontal axis will do.
   const across = Math.hypot(yawed[0], yawed[1]) < 1e-9 ? ([1, 0, 0] as Vec3) : unit([yawed[1], -yawed[0], 0])
-  const [x, y, z] = unit(turned(yawed, across, radians(pitch_deg)))
+  const [x, y, z] = unit(turned(yawed, across, -radians(pitch_deg)))
   return [-x + 0, -y + 0, -z + 0]
 }
 

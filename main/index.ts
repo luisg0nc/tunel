@@ -2,6 +2,7 @@
 // needs on this computer. Its engine is the Python package in `engine/`, spoken to by `engine.ts`.
 
 import type { MainHost } from '@molda/sdk'
+import { clearCases } from './cases'
 import type { TunelCtx } from './context'
 import { engineOf, standInOf } from './engine'
 import { registerKind } from './kind'
@@ -39,6 +40,8 @@ export function activate(host: MainHost): void {
   const areas = [registerKind, registerTools, registerPrompt]
   for (const register of areas) register(ctx)
   registerWindow(ctx)
+  // A run that was killed left its case in the cache: nothing of the last run is wanted now.
+  void kept(clearCases(host)).catch((e: unknown) => host.log(`tunel: its cases could not be cleared: ${e instanceof Error ? e.message : String(e)}`))
 
   /** Why the environment could not be made the last time it was tried. */
   let failed: string | undefined

@@ -68,6 +68,7 @@ function jobIn(folder: string, over: Partial<Job> = {}) {
     reference: { area_mm2: null, length_mm: null },
     threads: 4,
     run_s: 14_100,
+    work_dir: join(folder, 'cases'),
     solver_dir: null,
     ...over
   }
@@ -217,12 +218,27 @@ describe('solve', () => {
     expect(await engine.solve(file, out, () => {}, never)).toMatchObject({ settled: 'nearly', drag_moved: 0.03 })
   })
 
-  it('writes only into --out', async () => {
+  it('writes only into --out and the job\'s work_dir, and takes its case away from there', async () => {
     const { engine, folder } = harness()
     const { file, out } = jobIn(folder)
     const before = readdirSync(folder).sort()
     await engine.solve(file, out, () => {}, never)
-    expect(readdirSync(folder).sort()).toEqual([...before, 'log.jsonl'].sort())
+    expect(readdirSync(folder).sort()).toEqual([...before, 'cases', 'log.jsonl'].sort())
+    expect(readdirSync(join(folder, 'cases'))).toEqual([])
+    expect(readdirSync(out).sort()).toEqual(['flow.glb', 'flow.refs.json', 'result.json', 'run.log'])
+  })
+
+  it('leaves its case in work_dir when it fails, as a run that is cut short does, and nothing in --out', async () => {
+    const { engine, folder } = harness({ FAKE_TUNEL_FAIL: 'diverged' })
+    const { file, out } = jobIn(folder)
+    await expect(engine.solve(file, out, () => {}, never)).rejects.toMatchObject({ code: 'diverged' })
+    expect(readdirSync(join(folder, 'cases'))).toHaveLength(1)
+  })
+
+  it('refuses a job with no work_dir, in the engine\'s words', async () => {
+    const { engine, folder } = harness()
+    const { file, out } = jobIn(folder, { work_dir: '' })
+    await expect(engine.solve(file, out, () => {}, never)).rejects.toMatchObject({ code: 'job', message: 'work_dir must be a folder.' })
   })
 
   it.each([

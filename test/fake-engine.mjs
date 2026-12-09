@@ -5,7 +5,8 @@
 //   versions   gmsh's version and the solver it found
 //   solve --job <file> --out <dir>
 //              stage lines `surface`, `mesh`, `start`, `solve` (at 0.6) and `read`, then the end line. It writes
-//              flow.glb, flow.refs.json, result.json and run.log into `out`, and nothing outside it.
+//              flow.glb, flow.refs.json, result.json and run.log into `out`, and a case in the job's `work_dir`, which it
+//              removes once the solve is read (one that fails leaves it, as a run that is cut short does). Nothing else.
 //
 // What a solve answers is no flow at all, but rules a test can work out by hand. With n items, q = 0.5 x density x
 // speed squared, A = the job's reference area, or 10 000 mm2 (a 100 mm cube's face) to each item:
@@ -21,7 +22,7 @@
 //   FAKE_TUNEL_VERSIONS=no-gmsh|no-solver|foundation|old|no-mpi   what `versions` finds
 //   FAKE_TUNEL_SETTLED=settled|nearly|not settled   how a solve says it settled (settled by default)
 
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { RAMP, refsOf, skin } from './glb.mjs'
 
@@ -117,6 +118,16 @@ async function solve(job, out) {
     process.exitCode = 1
     return
   }
+  if (typeof job.work_dir !== 'string' || job.work_dir === '') {
+    send({ ok: false, code: 'job', at: 'job', message: 'work_dir must be a folder.' })
+    process.exitCode = 1
+    return
+  }
+  // Its case, as the real one has: in `work_dir`, never in `out`, and gone once the run is over. A run that is cut short
+  // leaves it, for the toolkit to clear at its next start.
+  const made = join(job.work_dir, `case-${process.pid}`)
+  mkdirSync(made, { recursive: true })
+  writeFileSync(join(made, 'controlDict'), 'stand-in\n')
   stage('surface', 'Reading the surfaces', 0.05)
   if (asked && FAILURES[asked] && ['surface_open', 'overlap', 'no_solver', 'mach'].includes(asked)) return fail()
   stage('mesh', 'Meshing', 0.3)
@@ -128,6 +139,7 @@ async function solve(job, out) {
   if (env.FAKE_TUNEL_HANG === 'solve') await new Promise(() => setInterval(() => {}, 60_000))
   if (asked) return fail()
   stage('read', 'Reading the results', 1)
+  rmSync(made, { recursive: true, force: true })
   const ids = job.items.map(({ id }) => id)
   writeFileSync(join(out, 'flow.glb'), skin(ids))
   writeFileSync(join(out, 'flow.refs.json'), `${JSON.stringify(refsOf(ids))}\n`)

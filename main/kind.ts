@@ -10,11 +10,12 @@ import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 import type { BuildAnswer, BuildContext, BuildProblem, Description, ItemInfo, KindDef, Legend, ProjectRef, Ref } from '@molda/sdk'
 import { z } from 'zod'
+import { CASES } from './cases'
 import type { TunelCtx } from './context'
 import { EngineFailed } from './engine'
 import { framesOf, buildsOf, dataOf, solvedOf, staleOf } from './solved'
 import { type Stand, standOf } from './frames'
-import { jobOf } from './job'
+import { GRACE_S, jobOf, runSeconds } from './job'
 import type { Result } from './protocol'
 import { moveWatch, REBUILD_NOTE } from './window'
 import { FLOW_FILE, FLOW_MAX_BYTES, type Flow, itemsNamed, readFlow, template } from './study'
@@ -91,6 +92,7 @@ function trustOf(result: Result): BuildProblem[] {
 
 async function build(ctx: TunelCtx, item: ItemInfo, context: BuildContext): Promise<BuildAnswer> {
   const { project, signal, out, sources, skipped, reads, progress } = context
+  const started = Date.now()
   /** The code of whatever fails now. */
   let step = 'study'
   const stop = (): void => signal.throwIfAborted()
@@ -134,7 +136,12 @@ async function build(ctx: TunelCtx, item: ItemInfo, context: BuildContext): Prom
     stop()
     const job = join(out, 'job.json')
     const threads = Math.max(1, availableParallelism() - 2)
-    await writeFile(job, `${JSON.stringify(jobOf(flow, frames, steps, threads))}\n`)
+    // The STEP files have used some of the build's time: the solve has what is left.
+    const run_s = runSeconds((Date.now() - started) / 1000)
+    if (run_s < GRACE_S) return failed('timeout', 'The STEP files took so long that there was no time left to solve. Build it again.')
+    // Outside the build's folder, which the app keeps and counts: a case is large and is lost with the run.
+    const work_dir = await ctx.host.cache.dir(CASES)
+    await writeFile(job, `${JSON.stringify(jobOf(flow, frames, steps, threads, run_s, work_dir))}\n`)
     const solved: Result = await ctx.engine.solve(job, out, ({ line, fraction }) => progress(line, fraction), signal)
     stop()
     return await answerOf(solved, { out, parts: builds, frames, stand: standOf(flow), problems })

@@ -130,6 +130,7 @@ export function rig(): Rig {
       state: () => ({ item: 's1', status: state.status, number: null, stale: false, ...(state.behind ? { behind: state.behind } : {}) }),
       request: (_p: ProjectRef, item: string, opts?: { note?: string }) => void requested.push({ item, note: opts?.note })
     },
+    cache: { dir: async (...names: string[]) => join(root, 'cache', 'tunel', ...names) },
     engine: { start: testEngine.start },
     log: () => {}
   } as unknown as MainHost
