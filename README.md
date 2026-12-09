@@ -9,8 +9,13 @@ draw flow lines, cut a plane through the air and read the pressure and shear und
 study's drag, downforce, lift or drag coefficient to stay within a figure, and Compare says what changed between two
 solves.
 
-This is an early version. It does flow outside a body, with the air taken as steady and incompressible. It does not
-model wheels that turn, fans, heat or flow through ducts.
+tunel also sends air through a part. Give it a torno part with a body that is the air inside a duct or manifold, name
+the faces that are its inlets and outlets, and it says how much pressure the air loses, how the flow splits between
+the outlets and what the pressure and speed are at each opening. A brief can require a pressure drop under a figure or
+a flow at an outlet.
+
+This is an early version. It does flow round a body and through one, with the air taken as steady and incompressible. It
+does not model wheels that turn, fans or heat.
 
 OpenFOAM is a program of its own that you install. tunel runs it and carries none of its code.
 

@@ -10,8 +10,9 @@ under the pointer.
 It adds one kind of item, the flow study. A study names one or more torno parts. It stands where the first one stands,
 and the parts stand where they do in the Assembly.
 
-A result is only about the air outside the parts, steady and at speeds the air can be taken as incompressible. tunel
-does not model wheels that turn, fans, heat or air that flows through the parts.
+A study is of one of two kinds. An outside study is the air round the parts. A study of air through a part sends air
+through the inside of one part, such as a duct or a manifold, and says how much pressure it loses. Either is steady, at
+speeds the air can be taken as incompressible. tunel does not model wheels that turn, fans or heat.
 
 ## What it needs
 
@@ -81,6 +82,70 @@ body first, in torno.
 6. A quick study is for comparing. When you have the shape you want, ask Claude to set `"mesh": "normal"` and build
    again, and then use that number.
 
+## A worked duct: air through a manifold
+
+This one sends air through a part. You need a torno part that has a body of its own for the air: the hollow inside the
+duct, drawn as a closed solid and named `air`, with the openings as flat faces at its ends. The walls may be other
+bodies of the same part, and tunel leaves them out. This example is a manifold called `manifold`, with one inlet at one
+end and two outlets, one on each side. Ask Claude to make it in torno first, and to tag the faces of the openings in the
+model (`in`, `out_left` and `out_right`) so that a rebuild never loses them.
+
+1. Ask in the chat:
+
+   > How much pressure does the manifold lose with 6 m/s of air going in and both outlets open to the room?
+
+2. Claude makes the study, after a card in the "Ask before edits" mode, and writes `manifold-flow/flow.json`:
+
+   ```json
+   {
+     "format": 1,
+     "type": "through",
+     "items": ["manifold"],
+     "body": "air",
+     "of_build": 12,
+     "inlets": [{ "name": "in", "faces": ["manifold/air/@in"], "speed_ms": 6 }],
+     "outlets": [
+       { "name": "left", "faces": ["manifold/air/@out_left"], "pressure_pa": 0 },
+       { "name": "right", "faces": ["manifold/air/@out_right"], "pressure_pa": 0 }
+     ],
+     "mesh": "quick",
+     "note": "6 m/s in, open outlets"
+   }
+   ```
+
+   - `items` is exactly one torno part. `body` is the part's body that is the air.
+   - Each opening has a name and its faces, as a face number (`manifold/air/F4`) or a tag (`manifold/air/@in`). A face
+     is in one opening only. An inlet may have up to 32 faces.
+   - Each opening gives one number. An inlet gives `speed_ms` (the speed of the air coming in, at most 102), or
+     `flow_m3s` (cubic metres a second: 1 l/s is 0.001), or `pressure_pa` (the total pressure that pushes the air in,
+     gauge). An outlet gives `pressure_pa` (the static pressure it leaves into, 0 for an open outlet) or `flow_m3s`.
+   - At least one opening must give a pressure. If every opening gives a flow, the flows in and out must add up to
+     within 1 percent.
+   - `of_build` is the build of the part that the faces were read from. A tag follows the part through every rebuild.
+     A face number can point at another face after an edit, so tags are better. When a face has no like in a newer
+     build, the study fails and names the opening, and you name the face again.
+
+3. Saving the file starts the build. It meshes the air body, with a layer of fine cells along the walls, and solves it.
+4. Open the study. The skin is coloured by pressure in pascals, with a legend, and each opening has an arrow: an inlet's
+   points into the part, an outlet's points out, each with its name and flow. The Result panel has a row for each
+   opening.
+5. Read the verdict, for example "Settled: 54.5 Pa lost at 0.6 l/s (quick)". The drop is the pressure the air loses
+   from the inlets to the outlets. Under it are the openings' flows, speeds and pressures, and each outlet's share of
+   what leaves.
+
+The panel also says how far to trust the result:
+
+- A solve that did not settle says so and gives the drop as not final.
+- Under a Reynolds number of 4000 at the inlet the flow is not turbulent, and tunel solved it as if it were: "Slow flow:
+  solved as turbulent, the drop may be overstated."
+- Where air went the wrong way over more than 5 percent of an opening, the panel names it: "Air went the wrong way over
+  30 percent of outlet "left"". The opening is probably too big for the flow, and the split is not to be trusted.
+- A quick mesh is for comparing one design with another.
+
+The Cut and the probe work as they do outside, but the pressure is in pascals, gauge, and there is no pressure
+coefficient. A study of air through a part is out of date only when its part has been built since. Moving the part
+changes nothing.
+
 ## Seeing the air
 
 A study built with this version of tunel has more to look at than the pressure on the skin. A study built before it has
@@ -114,7 +179,8 @@ close MOLDA.
 
 ## Requirements
 
-You can put a requirement on a study in the brief, and tunel checks it after each good build. There are four.
+You can put a requirement on a study in the brief, and tunel checks it after each good build. There are four for a
+study of the air round a thing, and two for a study of air through a part.
 
 | Check | Passes when |
 | --- | --- |
@@ -122,9 +188,12 @@ You can put a requirement on a study in the brief, and tunel checks it after eac
 | Downforce at least | The downforce is at least `n` newtons. A lift counts as a negative downforce. |
 | Lift at least | The lift is at least `n` newtons. |
 | Drag coefficient under | Cd is at most `cd`. |
+| Pressure drop under | The pressure drop is at most `pa` pascals. |
+| Flow at least | The flow through the outlet `outlet` is at least `l_s` litres a second. With no `outlet`, the flow in at all the inlets. |
 
-Each takes an optional `item`, one part of the study. Without it the check reads all the parts together. A drag of
-exactly the limit passes, and the words never round a figure down to the limit it is over: a drag of 9.9407 N against
+The first four are for the air round a thing and the last two for air through a part. A check of the wrong kind says it
+does not apply. The first four each take an optional `item`, one part of the study. Without it the check reads all the
+parts together. A drag of exactly the limit passes, and the words never round a figure down to the limit it is over: a drag of 9.9407 N against
 a limit of 9.94 N says "Drag 9.95 N, over 9.94 N."
 
 A check says "not checked" and why, rather than passing or failing, when the study did not settle, when a part was built
@@ -143,6 +212,10 @@ from the other side in bold. MOLDA also lists what changed, in tunel's words and
 - The mesh, and how well each solve settled. Two different meshes say "compare with care", since a change of mesh
   moves the numbers on its own.
 - The builds of the parts the study read, if they differ.
+
+Two studies of air through a part are compared by the pressure drop and the flow in, then each opening that differs
+(its flow, speed and pressures), an opening that only one has, the mesh, how well each settled and the build of the
+part. A study of the air round a thing cannot be compared with one of air through a part.
 
 ## What a mesh costs
 
@@ -189,7 +262,8 @@ share of the skin that has wall layers and the range of y+. Look at them before 
 ## What it does not model
 
 - Wheels that turn, parts that move, and fans.
-- Heat, and air that flows through the parts.
+- Heat.
+- Air through a part that has no body of its own for the air. Make one in torno first.
 - Flow past Mach 0.3, where the air can't be taken as incompressible.
 - Flow that changes with time, such as a part that sheds eddies. tunel gives one steady answer.
 
@@ -212,6 +286,8 @@ A failed build says what to try, and the last good result stays on screen, marke
 | `tunel_result` | The newest good result: how it settled, the forces on each part and in all, and whether the project has changed since. |
 | `tunel_studies` | Lists the studies, or those with one part in the air, side by side. |
 | `tunel_rebuild` | Solves a study again as it is. |
+
+`tunel_result` and `tunel_studies` say the pressure drop, the flow and each opening for a study of air through a part.
 
 Claude shouldn't give a force without saying how well the solve settled, and it says when a result is from a quick mesh.
 
