@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/luisg0nc/tunel/security/policy
+    about: Report it in private, as the security policy says. Don't open an issue.

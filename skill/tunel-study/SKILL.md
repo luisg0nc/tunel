@@ -75,9 +75,9 @@ build it again with `mcp__molda__tunel_rebuild` when the person says so. Ask fir
 
 The verdict begins with how well the solve settled. Say that word whenever you say a force.
 
-- `Settled`: the residuals fell and the drag no longer moves. Take the numbers as the solver's best answer.
-- `Nearly settled`: the forces still move by 1 to 5 percent. Say the numbers are close but not final.
-- `Not settled`: the forces still move. Don't give them as a result. Suggest a finer mesh or a look at the parts.
+- `Settled`: the residuals fell and the drag moved under 1 percent over the last fifth of the run. Take the numbers as the solver's best answer.
+- `Nearly settled`: the drag still moved by 1 to 5 percent. Say the numbers are close but not final.
+- `Not settled`: the drag moved by over 5 percent. Don't give them as a result. Suggest a finer mesh or a look at the parts.
 
 A `quick` result is for comparing studies with each other, not for a final number: it always says so. A negative lift is
 a downforce. `mcp__molda__tunel_result` gives the forces on each part with the coefficients and the area used, the mesh,

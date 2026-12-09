@@ -1,0 +1,40 @@
+# Weekly. Minor and patch updates come as one pull request for each ecosystem, and each major comes by itself. The
+# github-actions updates also keep the workflows' commit pins current.
+# Version updates go into dev, where work merges. Security updates go to the default branch, and since these entries name
+# a target branch, their settings don't apply to security updates.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: three
+      - dependency-name: "@types/three"
+      - dependency-name: "@molda/sdk"
+  - package-ecosystem: uv
+    directory: /engine
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      uv-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      actions-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]

@@ -1,0 +1,55 @@
+name: CI
+
+# The unit tests, the typecheck, a pack and the engine's tests. No job needs a secret, and none builds or starts MOLDA.
+
+on:
+  pull_request:
+    branches: [dev, main]
+  # By hand too: a push starts no run, and a release waits for one on the commit it tags.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Unit, typecheck, pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      # `pnpm run`, since `pnpm pack` is pnpm's own command.
+      - run: pnpm run pack
+
+  # The tests marked for the real gmsh or OpenFOAM are left out. uv's cache is kept for as long as the lock is the same.
+  engine:
+    name: Engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: uv-${{ runner.os }}-${{ hashFiles('engine/uv.lock') }}
+      - run: uv sync --frozen
+        working-directory: engine
+      - run: uv run --no-sync pytest -q -m "not gmsh and not openfoam"
+        working-directory: engine

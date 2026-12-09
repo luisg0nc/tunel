@@ -1,0 +1,157 @@
+# tunel
+
+tunel finds out how air flows round a part made with torno. You say how fast the air moves, which way the thing
+travels and whether it has a ground under it. tunel meshes the air with [gmsh](https://gmsh.info/), solves the flow
+with [OpenFOAM](https://www.openfoam.com/) on your computer, and gives you the drag, the lift or downforce and the side
+force on each part and on all of them. It shows the parts coloured by pressure, with an arrow for the wind and one for
+each force.
+
+It adds one kind of item, the flow study. A study names one or more torno parts. It stands where the first one stands,
+and the parts stand where they do in the Assembly.
+
+A result is only about the air outside the parts, steady and at speeds the air can be taken as incompressible. tunel
+does not model wheels that turn, fans, heat or air that flows through the parts.
+
+## What it needs
+
+- torno, switched on in the project. tunel depends on it, since a study is of torno parts.
+- OpenFOAM from ESI (openfoam.com), version v2406 or newer. You install it, because tunel doesn't ship it. If it is
+  in an unusual place, set `TUNEL_OPENFOAM` to its folder before you start MOLDA. The OpenFOAM Foundation's release is
+  not supported yet, and the Toolkits room says so if it finds that one.
+- uv, which runs tunel's engine. The MOLDA package comes with it. If you run MOLDA from source, install it from
+  [docs.astral.sh/uv](https://docs.astral.sh/uv/).
+- Python 3.12 or later, which uv fetches if you have none. The first setup also fetches gmsh, about 100 MB, so it
+  needs the network.
+
+gmsh comes with the engine's environment, but it needs a few system libraries, `libGLU.so.1` among them. If one is
+missing, the gmsh check names it. Install it with your package manager. gmsh and OpenFOAM are GPL programs. tunel runs
+each as a program of its own and carries none of their code.
+
+## First setup
+
+1. Open the Toolkits room. Make sure torno reads "Ready".
+2. On tunel, press "Make it now".
+3. Check the gmsh and OpenFOAM lines. If OpenFOAM is missing, install it and press "Check again".
+
+## A worked study: a car body at 100 km/h
+
+You need a torno part with a good build, placed in the Assembly. This example assumes a car body called `body`, with its
+wheels left out, drawn in millimetres with its front toward +x and its lowest point on the ground. Ask Claude to make the
+body first, in torno.
+
+1. Ask in the chat:
+
+   > How much drag and downforce does the body get at 100 km/h on a road? Start with a quick study.
+
+2. Claude makes the study. In the "Ask before edits" mode, MOLDA shows you a card first. Say it is called `body-100`.
+   Claude doesn't make a study you haven't asked for or agreed to. It only suggests one.
+3. Claude finds which way the body travels from how it stands in the Assembly, and writes `body-100/flow.json`:
+
+   ```json
+   {
+     "format": 1,
+     "type": "outside",
+     "items": ["body"],
+     "wind": { "speed_ms": 27.8, "ahead": "+x", "yaw_deg": 0, "pitch_deg": 0 },
+     "ground": { "at": "lowest", "moving": true },
+     "mesh": "quick",
+     "note": "100 km/h on a road"
+   }
+   ```
+
+   - `items` are the torno parts, 1 to 16. The first is the one the study stands on. They must not overlap, and each
+     one's surface must be closed.
+   - `wind.speed_ms` is metres a second. 100 km/h is 27.8. The most it takes is 102.
+   - `wind.ahead` is the way the thing travels, in the project's frame. The air comes from there. `yaw_deg` turns the
+     air sideways and `pitch_deg` lifts its nose, each up to 45 degrees.
+   - `ground` is left out for free air. `at` is `"lowest"`, the lowest point of the parts, or a height in
+     millimetres. With `moving` true the road moves with the air, as under a car. A thing that travels straight up
+     can have no ground.
+   - `mesh` is `quick`, `normal` or `fine`. See "What a mesh costs".
+   - `air` and `reference` are left out above. The air is 1.225 kg/m3 unless you give `air.density` and
+     `air.viscosity`. With no `reference`, tunel measures the frontal area and takes the length of the parts along
+     `ahead`, and the coefficients use those.
+
+4. Saving the file starts the build. A solve can take minutes, and you can keep chatting. The status line shows the
+   stage it is in, and it has "Cancel".
+5. Open the study. The body is coloured by the pressure coefficient, with a legend, and an arrow shows the wind ahead of
+   it. A faint grid marks the ground. An arrow at the centre of the force on each part points along that force, and the
+   longest is the strongest. Read the Result panel.
+6. A quick study is for comparing. When you have the shape you want, ask Claude to set `"mesh": "normal"` and build
+   again, and then use that number.
+
+## What a mesh costs
+
+On a computer with 32 cores:
+
+| Mesh | Cells | Time |
+| --- | --- | --- |
+| `quick` | about half a million | about 5 minutes |
+| `normal` | about 3 million | about half an hour |
+| `fine` | about 10 million | hours |
+
+A build is stopped after 4 hours. A quick study is built again by itself after a good build of one of its parts and
+after you move one. A normal or fine study is not: it waits, says it is out of date, and you press "Build again" or ask
+Claude to build it again.
+
+## The Result panel
+
+| Row | What it says |
+| --- | --- |
+| Wind, Ahead | The speed in km/h and m/s, and the way the thing travels. |
+| Ground | Where it is along up, and whether it moves with the air. None for free air. |
+| Reference | The frontal area and the length the coefficients are held to, and whether tunel measured them. |
+| The table | The drag, the lift or downforce and the side force on each part and in all, with Cd and Cl. |
+
+A lift below zero is a downforce, and the panel says "downforce". The panel also says how far to trust the result: the
+mesh, how close the solve came, and for a quick mesh that it is good for comparing and not for a final number. When a
+part has been built again or moved since, it says "Out of date" and offers "Build again".
+
+## How to read a result
+
+The verdict starts with how well the solve settled.
+
+- Settled: the residuals fell and the drag moved less than 1 percent over the last fifth of the run. Take the numbers as the solver's best answer.
+- Nearly settled: the drag still moved by 1 to 5 percent. The numbers are close, not final.
+- Not settled: the drag moved by more than 5 percent. Don't take them as a result. Try a finer mesh, or look at the parts.
+
+tunel gives the coefficients with the reference area, so two studies are only comparable when they use the same
+one. Move a wing a little, build again and compare the two. That is what a quick mesh is for.
+
+A mesh that is too coarse near the skin makes the forces wrong in a way the settling doesn't show. The panel gives the
+share of the skin that has wall layers and the range of y+. Look at them before you rely on a number.
+
+## What it does not model
+
+- Wheels that turn, parts that move, and fans.
+- Heat, and air that flows through the parts.
+- Flow past Mach 0.3, where the air can't be taken as incompressible.
+- Flow that changes with time, such as a part that sheds eddies. tunel gives one steady answer.
+
+The ground moves as a whole, and the wheels stand still on it. A result is no wind tunnel test. For a number you rely
+on, use a finer mesh and check it against what you know of the thing.
+
+## When a study fails
+
+A failed build says what to try, and the last good result stays on screen, marked out of date.
+
+- A part with an open surface, or two parts that overlap, are named.
+- A solve that blew up gives the solver's last words.
+- A solve that ran past 4 hours is stopped and says so.
+- A part that is not placed in the Assembly says so. Ask Claude to place it.
+
+## What Claude gets
+
+| Tool | What it does |
+| --- | --- |
+| `tunel_result` | The newest good result: how it settled, the forces on each part and in all, and whether the project has changed since. |
+| `tunel_studies` | Lists the studies, or those with one part in the air, side by side. |
+| `tunel_rebuild` | Solves a study again as it is. |
+
+Claude shouldn't give a force without saying how well the solve settled, and it says when a result is from a quick mesh.
+
+## Trade marks
+
+This offering is not approved or endorsed by OpenCFD Limited.
+
+OPENFOAM® is a registered trade mark of OpenCFD Limited.

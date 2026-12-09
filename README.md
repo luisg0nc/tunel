@@ -1,0 +1,78 @@
+# tunel
+
+tunel is a toolkit for [MOLDA](https://molda.luisg.me), a Linux desktop workbench where an AI coding agent builds
+things. tunel puts parts you made with torno in a wind tunnel. A flow study says how fast and from where the air comes,
+and whether there is a ground under the parts. tunel meshes the air with gmsh, solves the flow with OpenFOAM on your
+computer, and gives you the drag, the lift or downforce and the side force on each part and on all of them. It colours
+the parts by pressure and draws an arrow for the wind and one for each force.
+
+This is the first version. It does flow outside a body, with the air taken as steady and incompressible. It does not
+model wheels that turn, fans, heat or flow through ducts.
+
+OpenFOAM is a program of its own that you install. tunel runs it and carries none of its code.
+
+## What it needs
+
+- The torno toolkit.
+- OpenFOAM from ESI (openfoam.com), version v2406 or newer. Install it yourself, then press "Check again" in MOLDA's
+  Toolkits room. If it is in an unusual place, set `TUNEL_OPENFOAM` to its folder. The OpenFOAM Foundation's release is
+  not supported yet.
+- [uv](https://docs.astral.sh/uv/), which makes the Python environment for tunel's engine. The MOLDA package comes with
+  uv. If you run MOLDA from source, install uv yourself. The first time, press "Make it now" in the Toolkits room. That
+  downloads gmsh among other things (its package is about 100 MB), so you need to be online. gmsh also needs a few
+  system libraries, `libGLU.so.1` among them.
+
+A solve uses the cores of your computer. On 32 cores the quick mesh takes about 5 minutes and the normal one about half an
+hour. The fine mesh takes hours, and a build is stopped after 4 hours.
+
+## Add it to MOLDA
+
+Open the Toolkits room with no project open and press "Add a toolkit". Then give it a release's `tunel-<version>.tgz`,
+either as a file or as its `https` address. When MOLDA has two versions of tunel, it runs the newer one that it can
+load.
+
+A toolkit is trusted code. It runs with your rights and MOLDA doesn't sandbox it.
+
+## Work on it
+
+You need Node 22.12 or later and pnpm.
+
+```sh
+pnpm install
+pnpm typecheck
+pnpm test          # the unit tests, against a stand-in engine
+pnpm run pack      # builds dist/ and writes tunel-<version>.tgz
+```
+
+`pnpm install` takes `@molda/sdk` from the `sdk-v1.1.0` release of [MOLDA](https://github.com/luisg0nc/molda), at the
+address `package.json` names. The `@molda` name on npm belongs to someone else, so never install `@molda/sdk` from
+the npm registry.
+
+Keep the `run` in `pnpm run pack`. `pnpm pack` is pnpm's own command and makes an npm package.
+
+The engine is in `engine/`, described in [its README](engine/README.md). Its tests can run without gmsh or OpenFOAM:
+
+```sh
+cd engine
+uv sync --frozen
+uv run --no-sync pytest -m "not gmsh and not openfoam"
+```
+
+Without `-m`, the tests marked `gmsh` and `openfoam` run too, and each one skips itself if its program doesn't start
+or isn't found.
+
+No unit test runs a real solve. The toolkit's tests talk to a stand-in engine, `test/fake-engine.mjs`, which answers as
+the protocol in the engine's README says.
+
+To try a change in MOLDA, pack it and add the archive as a file. Give it a higher version in `toolkit.json` than the
+one MOLDA has, or MOLDA won't switch to it. [Writing a toolkit](https://github.com/luisg0nc/molda/blob/main/docs/toolkits.md)
+is the guide to the contract between a toolkit and MOLDA.
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE). gmsh and OpenFOAM have GPL licences. tunel runs each as a separate program and
+carries none of their code.
+
+This offering is not approved or endorsed by OpenCFD Limited.
+
+OPENFOAM® is a registered trade mark of OpenCFD Limited.

@@ -1,0 +1,45 @@
+name: Bug report
+description: Something is broken, or does what you didn't expect.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Don't report a security problem here. Follow the
+        [security policy](https://github.com/luisg0nc/tunel/security/policy) instead. Before you paste a log or add a
+        picture, take out passwords, tokens, and any path or name you want to keep private.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      description: The steps, from opening MOLDA or the project.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: MOLDA's, the toolkit's if one is involved, and any program it uses for this.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your Linux distribution and its version
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      render: text
