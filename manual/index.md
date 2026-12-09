@@ -19,7 +19,8 @@ speeds the air can be taken as incompressible. tunel does not model wheels that 
 - torno, switched on in the project. tunel depends on it, since a study is of torno parts.
 - OpenFOAM from ESI (openfoam.com), version v2406 or newer. You install it, because tunel doesn't ship it. If it is
   in an unusual place, set `TUNEL_OPENFOAM` to its folder before you start MOLDA. The OpenFOAM Foundation's release is
-  not supported yet, and the Toolkits room says so if it finds that one.
+  not supported yet, and the Toolkits room says so if it finds that one. tunel has been run against v2512 only: see
+  "What has been checked".
 - uv, which runs tunel's engine. The MOLDA package comes with it. If you run MOLDA from source, install it from
   [docs.astral.sh/uv](https://docs.astral.sh/uv/).
 - Python 3.12 or later, which uv fetches if you have none. The first setup also fetches gmsh, about 100 MB, so it
@@ -28,6 +29,9 @@ speeds the air can be taken as incompressible. tunel does not model wheels that 
 gmsh comes with the engine's environment, but it needs a few system libraries, `libGLU.so.1` among them. If one is
 missing, the gmsh check names it. Install it with your package manager. gmsh and OpenFOAM are GPL programs. tunel runs
 each as a program of its own and carries none of their code.
+
+tunel starts at most one process for each physical core of your computer. On a computer with hyperthreads, the number of
+processes is the number of cores, not of logical CPUs.
 
 ## First setup
 
@@ -80,7 +84,7 @@ body first, in torno.
    it. A faint grid marks the ground. An arrow at the centre of the force on each part points along that force, and the
    longest is the strongest. Read the Result panel. "Seeing the air" says what else the page can show.
 6. A quick study is for comparing. When you have the shape you want, ask Claude to set `"mesh": "normal"` and build
-   again, and then use that number.
+   again, and then use that number. See "How far to trust a quick study" for how far apart the two can be.
 
 ## A worked duct: air through a manifold
 
@@ -142,6 +146,8 @@ The panel also says how far to trust the result:
 - Where air went the wrong way over more than 5 percent of an opening, the panel names it: "Air went the wrong way over
   30 percent of outlet "left"". The opening is probably too big for the flow, and the split is not to be trusted.
 - A quick mesh is for comparing one design with another.
+- An inlet that is held at a pressure is solved more cautiously. See "How far to trust a quick study".
+- Where air comes back in at an outlet, see "Short outlets".
 
 The Cut and the probe work as they do outside, but the pressure is in pascals, gauge, and there is no pressure
 coefficient. A study of air through a part is out of date only when its part has been built since. Moving the part
@@ -220,13 +226,16 @@ part. A study of the air round a thing cannot be compared with one of air throug
 
 ## What a mesh costs
 
-On a computer with 32 cores:
-
 | Mesh | Cells | Time |
 | --- | --- | --- |
-| `quick` | about half a million | about 5 minutes |
-| `normal` | about 3 million | about half an hour |
-| `fine` | about 10 million | hours |
+| `quick` | about half a million | about 4 minutes round a part, 2 to 4 minutes through one |
+| `normal` | about 3 million | about half an hour (an estimate) |
+| `fine` | about 10 million | hours (an estimate) |
+
+The times for `quick` were measured on a computer with 16 cores. About 30 seconds of that is the mesh, and the rest is the
+solve. The mesh step can take about half as long again from one run to the next. `normal` and `fine` have not been run yet, and
+their times are what the cell counts suggest. The cells the mesh makes came out between 0.91 and 1.02 of the count aimed
+at.
 
 A build is stopped after 4 hours. A quick study is built again by itself after a good build of one of its parts and
 after you move or turn one so that the flow changes. Moving the whole thing along the ground changes nothing, and
@@ -261,8 +270,58 @@ The verdict starts with how well the solve settled.
 tunel gives the coefficients with the reference area, so two studies are only comparable when they use the same
 one. Move a wing a little, build again and compare the two. That is what a quick mesh is for.
 
+## How far to trust a quick study
+
+A `quick` study is for comparing designs. It is not a number to quote.
+
+- **Drag runs high.** A 100 mm cube face-on, in free air, read a drag coefficient of 1.21, against about 1.05 in the
+  books. For a body with sharp edges, take the absolute drag as about 15 percent too high. Two designs run the same way
+  are still fairly compared.
+- **Nearly settled is usual outside.** Behind a blunt body the air sheds a wake that never quite stops moving, so the
+  residuals level off and the solve goes through all its iterations. The verdict then reads "Nearly settled", with the
+  drag moving by about 1 percent over the last fifth. That is how an outside study normally ends. A study of air through a
+  part, with a speed or a flow at the inlet, settled at about 230 iterations.
+- **A pressure at the inlet takes longer.** The more speed the air has at the face, the less static pressure there, and
+  that draws in more air, so tunel solves such a case with steadier, slower settings. It runs to its full iterations,
+  and it finds the flow the pressure gives: 20 Pa of total pressure drove 4.9 m/s through a 40 mm square duct.
+- **A short duct loses more than the textbook says.** Over 7.5 diameters, the pressure drop read about a third more
+  (1.32 to 1.34 times) than the estimate for a fully developed flow, the same at three different inlets. The air enters
+  with a flat profile and is still developing along the duct, so that is expected, not an error.
+- **The pressure coefficient can pass 1.** At the stagnation point on the front of the cube it read 1.09. That comes
+  from the turbulence model and the coarse mesh, not from the reference pressure, which is the free stream's.
+- **The skin is not resolved.** On a car-sized part a quick mesh puts y+ in the range of the wall functions, which the
+  solve is set up for.
+
 A mesh that is too coarse near the skin makes the forces wrong in a way the settling doesn't show. The panel gives the
 share of the skin that has wall layers and the range of y+. Look at them before you rely on a number.
+
+## Short outlets
+
+An outlet needs some straight leg to leave by. In a T whose outlets ran only 80 to 120 mm past the junction, air came
+back in over 17 to 20 percent of each outlet's area. The panel gives that as the share of an opening where the air goes
+the wrong way (`back_share`), and it says so when it is over 5 percent. The flow in and out still balanced and the split
+read 0.501 and 0.499, but trust the split less the higher the share. Make the legs a few diameters long past a junction
+or a bend, and build again.
+
+## What has been checked
+
+The engine has been run on a real ESI v2512, on the `quick` mesh only, round a 100 mm cube in free air (drag coefficient
+1.21), on a moving ground (1.59) and at 10 degrees of yaw, round a box the size of a car, through a square duct with a
+speed, a flow and a pressure at the inlet, and through a T. A cancel ended every process within a fraction of a second
+and left no folder behind. Another version of OpenFOAM, and a mesh other than `quick`, have not been run. The file
+`docs/hand-checks.md` in tunel's repository lists what is confirmed and what is not.
+
+## Running with the Docker image
+
+If you have no OpenFOAM on your computer, ESI's `openfoam-default` image can stand in for it. This has been used to run
+the engine and its checks. MOLDA starting the engine inside a container has not been tried.
+
+- The image has no Python and lacks the libraries gmsh loads. Add Python 3, `uv` and the X and GL libraries that
+  gmsh's wheel needs (`libGLU` and the `libX` ones, `libgomp` and `libfontconfig`).
+- The engine finds the install in `/usr/lib/openfoam/openfoam<version>` by itself. Otherwise set `TUNEL_OPENFOAM`.
+- Run the container as your own user, with a `HOME` it may write to, and a shared memory of 1 GB.
+- Give it whole physical cores with `--cpus` and `--cpuset-cpus`. Open MPI counts the cores it is given and refuses to
+  start more processes than that. tunel never asks for more than the physical cores it sees.
 
 ## What it does not model
 
@@ -278,6 +337,9 @@ on, use a finer mesh and check it against what you know of the thing.
 ## When a study fails
 
 A failed build says what to try, and the last good result stays on screen, marked out of date.
+
+When you cancel a build, or MOLDA closes in the middle of one, every process it started ends at once and the case's
+folder is deleted. Nothing has to be cleaned by hand.
 
 - A part with an open surface, or two parts that overlap, are named.
 - A solve that blew up gives the solver's last words.

@@ -30,8 +30,18 @@ OpenFOAM is a program of its own that you install. tunel runs it and carries non
   downloads gmsh among other things (its package is about 100 MB), so you need to be online. gmsh also needs a few
   system libraries, `libGLU.so.1` among them.
 
-A solve uses the cores of your computer. On 32 cores the quick mesh takes about 5 minutes and the normal one about half an
-hour. The fine mesh takes hours, and a build is stopped after 4 hours.
+A solve uses the physical cores of your computer. On 16 cores the quick mesh took about 4 minutes round a part and 2 to
+4 minutes through one. The normal mesh should take about half an hour and the fine mesh hours, but those two have not
+been run. A build is stopped after 4 hours.
+
+## What it has been run against
+
+Its engine has run on one real install, ESI's v2512 in a Docker container, on the quick mesh only: a cube in free air, on
+a moving ground and at 10 degrees of yaw, a car-sized box, a square duct with a speed, a flow and a pressure at the
+inlet, and a T. The forces, the flow and the cancel behave as designed there, and about nine faults that only a real
+solver showed were fixed along the way. On the quick mesh the drag of a blunt body reads about 15 percent high, so use it
+to compare designs. Another version of OpenFOAM, the normal and fine meshes, and the views in MOLDA's window have not
+been checked on a real solve. [docs/hand-checks.md](docs/hand-checks.md) lists both sides.
 
 ## Add it to MOLDA
 

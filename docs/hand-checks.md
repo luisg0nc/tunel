@@ -3,7 +3,7 @@
 What no test or CI job can do, because it needs a real install of OpenFOAM. Run it once on a computer that has one,
 after a change to the engine or to how the toolkit speaks to it. Nothing here is run by `pnpm test`.
 
-You need ESI's OpenFOAM, v2406 or newer (the engine's code was written against v2606), which the engine finds by
+You need ESI's OpenFOAM, v2406 or newer (the engine's code was written against v2606 and has run on v2512), which the engine finds by
 itself or by `TUNEL_OPENFOAM`, and uv. Use a folder under the system's temporary folder for uv's cache, so that nothing
 is written to your home.
 
@@ -83,74 +83,59 @@ Make a flow study of a torno part that is a few tens of centimetres long, on `qu
 - **Yaw.** A study with 10 degrees of yaw: the air comes in through the side faces of its box as well, the moving
   ground runs along the way the thing travels, and the wake's refinement leans with the air.
 
-## 5. Known only from ESI's source so far
+## 5. Confirmed on ESI v2512
 
-The engine's case was written from ESI's source and documentation (openfoam.com), never from a run, so each line below
-is a guess that a real run confirms or corrects. Read `run.log` of a solve, and keep a case by hand (comment out the
-`rmtree` in `solve`'s `finally`) to look at `postProcessing/`.
+These ran on a real v2512 (in a container, 16 cores, the `quick` mesh), through the engine itself. Nine faults showed
+only there and were fixed, each with a held sample of the real output.
 
-Confirmed in the source only:
+Numbers, for a 100 mm cube at 20 m/s unless said:
 
-- the forces function object's `force` and `moment` files, with `total_x..z`, `pressure_*` and `viscous_*` columns and
-  the "Sum of forces" and "Total :" lines of the log;
-- the `yPlus` file's columns, the VTK writer's `format ascii; legacy true;` with one file to a surface and time, and
-  `sampledPatch`'s `patches` and `triangulate`;
-- `surfaceFeatureExtractDict`, `freestreamVelocity` and `freestreamPressure` with `freestreamValue`, the surface's
-  `patchInfo`, `constant/turbulenceProperties` with `RASModel`, `nutUSpaldingWallFunction` and `onEnd`;
-- `potentialFoam -writephi`, the layer table's layout and the "Morphing phase" and "Shrinking and layer addition phase"
-  lines;
-- `#includeEtc "caseDicts/setConstraintTypes"` first in every field's `boundaryField`, and the entries' order of
-  precedence (name, then patch group, then wildcard); not read directly: that `processor` is in the table that makes it
-  a constraint type;
-- the sampling: `sets` with a `cloud` set, `setFormat raw` with `buffer false`, one file a field, written by the master
-  alone;
-- the keys of `flowRateInletVelocity`, `flowRateOutletVelocity`, `totalPressure` (`p0` required),
-  `pressureInletOutletVelocity`, `inletOutlet`, the `pressure` function object (`mode total`, `rhoInf`, `result`) and
-  `surfaceFieldValue` (`regionType patch`, `operation sum | areaAverage`, `fields`, `writeFields`);
-- snappy's naming of a multi-solid STL under `name air`, which gives the patches `air_<solid>`.
+- **Cube, free air:** Cd 1.21, Cl and Cs near 0, Cp from -1.34 to 1.09, 475,000 cells, 500 iterations, "nearly
+  settled". Against about 1.05 in the books, `quick` reads about 15 percent high.
+- **Cube on a moving ground:** Cd 1.59, Cl -0.03. **At 10 degrees of yaw:** Cd 0.98, Cs -0.26, with the negative slope of
+  a square section.
+- **A box the size of a car** (4200 x 1750 mm, 300 mm over a moving ground, 27.8 m/s): Cd 0.585, Cl -0.07, 509,384
+  cells, y+ 8.7 to 831, 244 s in all.
+- **A 40 x 40 x 300 mm duct at 5 m/s:** the drop is 1.34 times the Darcy-Weisbach estimate with Blasius's friction
+  (4.52 Pa against 3.38 Pa). By flow (0.006 m3/s) it is 1.32 times and by a total pressure of 20 Pa, 1.33 times, which fits
+  a flow still developing over 7.5 diameters. Flow in and out agree to the shown digits. The pressure inlet gave
+  0.007861 m3/s (4.9 m/s).
+- **The T with two outlets:** the split is 0.501 and 0.499, and the two add to 1.000. The outlets' `back_share` is 0.17
+  and 0.20, since their legs are short.
+- **Cell counts:** 0.91 to 1.02 of `case.estimate`, on every run.
+- **Time, 16 cores:** 217 to 253 s for a cube, 124 to 233 s for a duct or the T. The mesh is 25 to 42 s.
+- **Cancels:** during the mesh and twice during the solve, exit 143 within 0.13 s, no process left a second later, no
+  case folder, and the out folder holds `run.log` only.
 
-Not confirmed, to check on a real install:
+What the run confirmed of the list that follows (it was a list of guesses from ESI's documentation):
 
-- How snappy names a single-region STL's patch (`part_x` or `part_x_part_x`). The regex takes both.
-- `inGroups` inside `patchInfo`, and where `includedAngle` goes in `surfaceFeatureExtractDict`.
-- The surfaces function object's registration name (`type patch`), whether one VTK holds both `p` and
-  `wallShearStress`, and the folder it is in (`postProcessing/skin/<time>/<name>.vtk`).
-- The extension of the forces and yPlus files (`.dat` or none), and the layout of the `surfaceFieldValue.dat` header.
-  The reader takes both forms.
-- The log's exact lines: "Refinement phase", "Time = N", "Solving for Ux, Initial residual = ...", checkMesh's
-  "cells:", its "***" lines for negative volumes, "is not inside the mesh" (`locationInMesh`), the layout of "FOAM FATAL
-  ERROR" and of a floating point exception, and the spacing of the `sum(<patch>) of phi` line.
-- The values in `meshQualityControls` and `addLayersControls`, `fvSchemes` (`limited corrected 0.33`), the keys of
-  `wallShearStress` and the surfaces' `interpolationScheme`.
-- That `stopAt writeNow`, written into `controlDict` while `simpleFoam` runs, is read again (`runTimeModifiable`) and
-  ends the run with a write.
-- What `mpirun` does when asked for more slots than it finds, and that `FOAM_MPIRUN_FLAGS` is what ESI's `etc/bashrc`
-  sets. That `potentialFoam -parallel` after `decomposePar`, with fields from `0.orig`, works as written and gets past
-  the processor patches.
-- The real cell counts against `case.estimate`, which holds to a factor of 2 in the tests against its own arithmetic.
-- That the solver's `p` is kinematic (over density, 0 far away) and that `wallShearStress` is kinematic too for an
-  incompressible solver. The engine multiplies by the density; the probe's wall shear in Pa depends on it.
-- The `air` function object: where its files land and what they are called (the reader takes any file of the newest
-  time folder at any depth, finds fields by the header or the count of columns, and places rows by coordinates), whether
-  the base class reads `writeControl` and `writeInterval`, and how long the solver takes to parse a `controlDict` of 7
-  to 31 MB and to find a million points' cells, in parallel, at the start and again when `stop_now` rewrites it.
-- Whether the keys of `refinementSurfaces.<geom>.regions` are the solid names as they are in the STL.
-- Whether `totalPressure` needs or accepts `value` beside `p0` (the engine writes both).
-- The default of `log` for `surfaceFieldValue` (the engine sets `log true`).
-- That a `surfaces` of `type patch` on an opening patch writes `U` per face in the patch's orientation, and whether `U`
-  comes as point or cell data in v2606's VTK writer (both are handled).
-- Whether `pressure` with `mode total` accepts `rho rhoInf` for an incompressible solver, and whether
-  `executeControl timeStep` makes `pTotal` exist before `surfaceFieldValue` reads it in the same iteration.
+- A single-region STL's patch is `part_<name>`, not doubled. `inGroups` in `patchInfo` and `includedAngle` in
+  `surfaceFeatureExtractDict` are accepted.
+- One VTK a time holds `p` and `wallShearStress`, in `postProcessing/skin/<time>/`, with the time as field data before
+  its points. The forces and yPlus files are `.dat`.
+- The log lines the engine reads: "Refinement phase", "Morphing phase", "Shrinking and layer addition phase", the layer
+  table, "Time = N", "Solving for Ux, Initial residual =", checkMesh's "cells:" and "Mesh OK.".
+- The layout of "FOAM FATAL ERROR" and of a floating point exception, serial and under `mpirun`. Every program prints a
+  banner about trapping them, which is no fault.
+- `meshQualityControls`, `addLayersControls`, `fvSchemes` and `wallShearStress` are accepted: 100 percent of layers on the
+  cube, 98.5 on the duct.
+- `stopAt writeNow` is read again in the middle of the run and ends it with a write.
+- `mpirun` asked for more slots than it finds refuses, and the engine says so in the solver's words. ESI's `etc/bashrc`
+  sets no `FOAM_MPIRUN_FLAGS`. `potentialFoam -parallel` after `decomposePar` works.
+- The solver's `p` is kinematic and 0 at the outlet, so the free stream sits above 0 by the box's losses. Cp is taken from
+  the free stream's pressure, measured at the inlet.
+- A through study: checkMesh passes, the patches are `air_wall` and `air_opening_*`, `outside` keeps no face,
+  `locationInMesh` lands inside, the opening files carry `U`, `back_share` is 0 on a plain duct, a flow inlet gives the
+  flow it was set to, and layers are on `air_wall` only.
+- A mesh that kept the wrong air (a point put inside a part by hand) fails as `mesh`, in plain words.
+- A pressure-driven case converges, with plain SIMPLE and the pressure relaxed. It diverged under SIMPLEC.
 
-Also to look at in a real run:
+## 6. Still not confirmed
 
-- The stage lines move smoothly (the mesh's phases, then the iterations), and the `quick` study of a car-sized part has
-  a cell count near its aim, a sensible wall time, `layers_share` and y+.
-- A through study: `checkMesh` passes, the patches are `air_wall` and `air_opening_*`, `outside` has no faces, and
-  `locationInMesh` lands inside; `postProcessing/openings/<t>/opening_*.vtk` exist and carry `U`; `back_share` is
-  about 0 on a plain duct; a pressure-driven case (inlet `totalPressure`, outlet `fixedValue`) converges, and a
-  flow-rate inlet gives the flow it was set to; wall layers are on `air_wall` only.
-- A SIGTERM to the engine during `snappyHexMesh` and during `simpleFoam` under `mpirun` leaves no process and no case
-  folder, and ends within the host's 2 s.
-- With `threads` over 1, `potentialFoam -parallel` gets past with no "Cannot find patchField entry for procBoundary".
-- The probe's and the cut's numbers and the flow lines look right round the body.
+- Any mesh but `quick`.
+- An install other than ESI v2512.
+- checkMesh's `***` lines for negative volumes: no run made a bad mesh.
+- A kept point (`locationInMesh`) outside the box altogether.
+- Everything "by eye" in the window (4 above): the View switches, the Cut plane, the probe, the arrows, "Out of date",
+  closing MOLDA in the middle of a build, and the look of a yawed study.
+- `test/real-solve.mjs`, the run through the toolkit's own `main/engine.ts`, had never got past "no solver found".
