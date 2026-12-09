@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLayer } from './layer'
-import { KEPT_RESULT, shown, uiRig } from './testUi'
+import { KEPT_RESULT, KEPT_THROUGH, shown, throughShown, uiRig } from './testUi'
 
 // jsdom draws on no canvas, and says so at length when asked for one.
 beforeEach(() => vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null))
@@ -150,6 +150,91 @@ describe('the forces', () => {
     const { group } = await drawn(rig)
     const { from, to } = ends(named(named(group, 'force:body'), 'arrow'))
     expect(to.clone().sub(from).length()).toBeCloseTo(350, 3)
+  })
+})
+
+describe('the openings of air through a part', () => {
+  const through = (more: Parameters<typeof throughShown>[3] = {}): Rig => {
+    const rig = uiRig()
+    rig.shown = throughShown(3, {}, KEPT_THROUGH, more)
+    return rig
+  }
+  // The centres are (0, 0, 50), (400, -50, 50) and (400, 50, 50): the furthest apart are 403 mm, so each arrow is 0.25 of that.
+  const LONG = 0.25 * Math.hypot(400, 50)
+
+  it('has an arrow for each opening, named, and none of the wind, the ground or the forces', async () => {
+    const { group } = await drawn(through())
+    expect(group.children.map((one) => one.name)).toEqual(['opening:in', 'opening:left', 'opening:right'])
+    for (const name of ['wind', 'ground', 'force:body']) expect(group.getObjectByName(name)).toBeUndefined()
+    expect(labels(group)).toEqual(['in 11.8 l/s', 'left 6.13 l/s', 'right 5.65 l/s'])
+  })
+
+  it('points an inlet into the part, ending at its middle, and an outlet out of it, from its middle', async () => {
+    const { group } = await drawn(through())
+    const inlet = ends(named(named(group, 'opening:in'), 'arrow'))
+    expect(inlet.to.toArray()).toEqual([0, 0, 50])
+    expect(inlet.to.clone().sub(inlet.from).length()).toBeCloseTo(LONG, 3)
+    // The inlet faces out along -x, so what comes in goes along +x.
+    expect(inlet.to.clone().sub(inlet.from).normalize().x).toBeCloseTo(1, 6)
+    const outlet = ends(named(named(group, 'opening:left'), 'arrow'))
+    expect(outlet.from.toArray()).toEqual([400, -50, 50])
+    expect(outlet.to.clone().sub(outlet.from).normalize().y).toBeCloseTo(-1, 6)
+    expect(outlet.to.clone().sub(outlet.from).length()).toBeCloseTo(LONG, 3)
+  })
+
+  it('draws the label at the arrow\'s free end: the tail of what comes in, the head of what goes out', async () => {
+    const { group } = await drawn(through())
+    const chipOf = (name: string): THREE.Vector3 => (named(group, `opening:${name}`).getObjectByName('chip') as THREE.Sprite).position
+    expect(chipOf('in').x).toBeCloseTo(-LONG, 3)
+    expect(chipOf('left').y).toBeCloseTo(-50 - LONG, 3)
+  })
+
+  it('draws the inlets in ink and the outlets in the accent, as solid fills over everything', async () => {
+    const { group } = await drawn(through())
+    const colour = (name: string): string => ((named(named(group, `opening:${name}`), 'arrow').children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.color.getHexString())
+    expect(colour('in')).toBe('1d1b18')
+    expect(colour('left')).toBe('f5c400')
+    const mesh = named(named(group, 'opening:in'), 'arrow').children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+    expect(mesh.material.depthTest).toBe(false)
+  })
+
+  it('draws only the label for an opening whose faces face apart, at its middle', async () => {
+    const rig = through()
+    rig.shown.through!.places[1]!.normal = null
+    const { group } = await drawn(rig)
+    const left = named(group, 'opening:left')
+    expect(left.getObjectByName('arrow')).toBeUndefined()
+    expect((left.getObjectByName('chip') as THREE.Sprite).position.toArray()).toEqual([400, -50, 50])
+  })
+
+  it('sizes a single opening by its own area, and a name it has no place for is not drawn', async () => {
+    const rig = through()
+    rig.shown.through!.places = [rig.shown.through!.places[0]!]
+    const { group } = await drawn(rig)
+    expect(group.children.map((one) => one.name)).toEqual(['opening:in'])
+    const { from, to } = ends(named(named(group, 'opening:in'), 'arrow'))
+    expect(to.clone().sub(from).length()).toBeCloseTo(0.25 * 4 * Math.sqrt(1963.5), 3)
+  })
+
+  it('reads again for another build, and draws a study that turns from one shape to the other', async () => {
+    const rig = through()
+    const { group } = await drawn(rig)
+    rig.shown = shown(4)
+    rig.built(4)
+    await vi.waitFor(() => expect(group.getObjectByName('wind')).toBeDefined())
+    expect(group.getObjectByName('opening:in')).toBeUndefined()
+    rig.shown = throughShown(5)
+    rig.built(5)
+    await vi.waitFor(() => expect(group.getObjectByName('opening:in')).toBeDefined())
+    expect(group.getObjectByName('wind')).toBeUndefined()
+  })
+
+  it('has the probe on the skin of the part, and says its pressure in Pa', async () => {
+    const rig = through()
+    const { group } = await drawn(rig)
+    rig.probed = { cp: null, pa: 41.2, shear_pa: 1.3, node: 'manifold', point: [100, 0, 100], t: 4900 }
+    rig.move('s1/manifold', null, 100)
+    await vi.waitFor(() => expect(labels(group)).toContain('41.2 Pa, shear 1.3 Pa'))
   })
 })
 

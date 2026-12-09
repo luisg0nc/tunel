@@ -9,11 +9,17 @@
 import type { Layer, LayerContext, UiHost } from '@molda/sdk/ui'
 import type * as Three from 'three'
 import type { ProbeAnswer } from '../main/probe'
-import type { FlowShown } from '../main/window'
+import type { FlowShown, ThroughDrawn } from '../main/window'
 import { figure, kmh } from '../main/words'
 import { attachProbe, type ProbeAsk } from './probe'
 
 type Drawn = NonNullable<FlowShown['drawn']>
+/** What a layer holds of the build it draws: a thing in the wind, or air through a part. */
+type Held = Drawn | ThroughDrawn
+const isThrough = (held: Held): held is ThroughDrawn => 'places' in held
+
+/** An opening's arrow, as a share of the part's span: the furthest two openings lie apart, or four roots of the largest area. */
+const OPENING_ARROW = 0.25
 
 /** The wind's arrow, and the longest force's, as shares of the length the coefficients are held to. */
 const WIND_ARROW = 0.3
@@ -191,13 +197,36 @@ function drawer(three: typeof Three, scheme: Colours, length: number) {
     })
   }
 
-  return { wind, ground, forces, chip }
+  /**
+   * An arrow at each opening: an inlet's points into the part and ends at the middle of its faces, an outlet's starts
+   * there and points out, each with its name and flow. An opening whose faces face apart has the words alone.
+   */
+  function openings({ places, result }: ThroughDrawn): Three.Group[] {
+    const span = Math.max(
+      ...places.flatMap((a) => places.map((b) => Math.hypot(a.centre[0] - b.centre[0], a.centre[1] - b.centre[1], a.centre[2] - b.centre[2]))),
+      4 * Math.sqrt(Math.max(...places.map((one) => one.area_mm2), 0))
+    )
+    const long = OPENING_ARROW * span
+    return places.flatMap((place) => {
+      const found = result.openings.find((one) => one.name === place.name)
+      const words = `${place.name}${found ? ` ${figure(found.flow_m3s * 1000)} l/s` : ''}`
+      const middle = vector(place.centre)
+      if (!place.normal || !(long > 0)) return [named(`opening:${place.name}`, chip(words, middle))]
+      const out = vector(place.normal).normalize().multiplyScalar(long)
+      const inlet = place.kind === 'inlet'
+      const [from, to] = inlet ? [middle.clone().add(out), middle] : [middle, middle.clone().add(out)]
+      return [named(`opening:${place.name}`, arrow(from, to, inlet ? scheme.ink : scheme.accent), chip(words, inlet ? from : to))]
+    })
+  }
+
+  return { wind, ground, forces, openings, chip }
 }
 
 /** What a study is drawn with: the length that sizes it, which is the thing's, and never nothing. */
 const lengthOf = ({ result }: Drawn): number => (result.reference.length_mm > 0 ? result.reference.length_mm : 1000)
 
-function objects(three: typeof Three, drawn: Drawn): Three.Object3D[] {
+function objects(three: typeof Three, drawn: Held): Three.Object3D[] {
+  if (isThrough(drawn)) return drawer(three, colours(), 1).openings(drawn)
   const make = drawer(three, colours(), lengthOf(drawn))
   const ground = make.ground(drawn)
   return [make.wind(drawn), ...(ground ? [ground] : []), ...make.forces(drawn)]
@@ -244,7 +273,7 @@ export function createLayer(host: UiHost): (layer: Layer, ctx: LayerContext) => 
    * What was last drawn of each study, by project and item. The next scene of it starts with that: a scene a picture is
    * taken of does not wait for what a layer reads.
    */
-  const last = new Map<string, Drawn>()
+  const last = new Map<string, Held>()
 
   return (layer, ctx) => {
     // What the item draws instead of the flow has none of its arrows, and only friction has the probe.
@@ -274,7 +303,7 @@ export function createLayer(host: UiHost): (layer: Layer, ctx: LayerContext) => 
       layer.redraw()
     }
 
-    function hold(drawn: Drawn | null): void {
+    function hold(drawn: Held | null): void {
       held = drawn
       if (drawn) last.set(key, drawn)
       else last.delete(key)
@@ -288,8 +317,8 @@ export function createLayer(host: UiHost): (layer: Layer, ctx: LayerContext) => 
       if (build === undefined) return hold(null)
       if (held?.build === build) return
       try {
-        const { drawn } = await host.call<FlowShown>('study', { item: item.id, build })
-        if (current()) hold(drawn)
+        const { drawn, through } = await host.call<FlowShown>('study', { item: item.id, build })
+        if (current()) hold(through ?? drawn)
       } catch (e) {
         // What cannot be read is not drawn, and nothing of an older build is left as if it were this one.
         console.error(e)
