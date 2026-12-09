@@ -10,10 +10,9 @@
     "node": ">=22.12"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["esbuild"],
-    "overrides": {
-      "@molda/sdk": "https://github.com/luisg0nc/molda/releases/download/sdk-v1.1.0/molda-sdk-1.1.0.tgz"
-    }
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
   },
   "scripts": {
     "build": "node build.mjs",
@@ -22,7 +21,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@molda/sdk": "^1.1.0",
+    "@molda/sdk": "https://github.com/luisg0nc/molda/releases/download/sdk-v1.1.0/molda-sdk-1.1.0.tgz",
     "@types/node": "^26.6.4",
     "@types/three": "0.186.0",
     "esbuild": "^0.28.2",
