@@ -1,0 +1,142 @@
+{
+  "protocol": 1,
+  "type": "outside",
+  "settled": "settled",
+  "residuals": {
+    "U": 5e-05,
+    "p": 5e-05,
+    "omega": 5e-05,
+    "k": 5e-05
+  },
+  "drag_moved": 0.0,
+  "iterations": 150,
+  "mesh": {
+    "name": "quick",
+    "cells": 512340,
+    "layers_share": 0.8,
+    "yplus": {
+      "min": 4.0,
+      "mean": 48.0,
+      "max": 190.0
+    }
+  },
+  "wind": {
+    "speed_ms": 27.8,
+    "direction": [
+      -1.0,
+      0.0,
+      0.0
+    ]
+  },
+  "up": [
+    0.0,
+    0.0,
+    1.0
+  ],
+  "ground": {
+    "offset_mm": -3.04466,
+    "moving": true
+  },
+  "reference": {
+    "area_mm2": 10011.1,
+    "length_mm": 400.0,
+    "measured": true
+  },
+  "forces": {
+    "total": {
+      "drag_n": 4.97,
+      "lift_n": 0.0,
+      "side_n": 0.0,
+      "cd": 1.049,
+      "cl": 0.0,
+      "cs": 0.0,
+      "force_n": [
+        -4.97,
+        0.0,
+        0.0
+      ],
+      "moment_nm": [
+        0.0,
+        0.2485,
+        0.0
+      ],
+      "centre_mm": [
+        200.0,
+        50.0,
+        -53.0446
+      ]
+    },
+    "items": {
+      "body": {
+        "drag_n": 2.485,
+        "lift_n": 0.0,
+        "side_n": 0.0,
+        "cd": 0.5244,
+        "cl": 0.0,
+        "cs": 0.0,
+        "force_n": [
+          -2.485,
+          0.0,
+          0.0
+        ],
+        "moment_nm": [
+          0.0,
+          0.1243,
+          0.0
+        ],
+        "centre_mm": [
+          50.0,
+          50.0,
+          -53.0447
+        ]
+      },
+      "wing": {
+        "drag_n": 2.485,
+        "lift_n": 0.0,
+        "side_n": 0.0,
+        "cd": 0.5244,
+        "cl": 0.0,
+        "cs": 0.0,
+        "force_n": [
+          -2.485,
+          0.0,
+          0.0
+        ],
+        "moment_nm": [
+          0.0,
+          0.1243,
+          0.0
+        ],
+        "centre_mm": [
+          350.0,
+          50.0,
+          -53.0447
+        ]
+      }
+    }
+  },
+  "pressure": {
+    "cp_min": -0.6,
+    "cp_max": 1.0
+  },
+  "ramp": [
+    "#00224e",
+    "#19366f",
+    "#434e6c",
+    "#5c606e",
+    "#747475",
+    "#8f8978",
+    "#ada075",
+    "#d0bb66",
+    "#fee838"
+  ],
+  "seconds": {
+    "surface": 0.0,
+    "mesh": 0.0,
+    "solve": 0.0
+  },
+  "versions": {
+    "solver": "v2606",
+    "gmsh": "4.15.2"
+  }
+}

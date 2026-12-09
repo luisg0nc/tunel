@@ -1,0 +1,64 @@
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+
+
+def a_job(**changes):
+    """A job that reads: one item in free air, the wind along -x."""
+    job = {
+        "protocol": 1,
+        "type": "outside",
+        "items": [{"id": "body", "step": "/abs/body.step", "matrix": list(IDENTITY)}],
+        "wind": {"speed_ms": 27.8, "direction": [-1, 0, 0], "ahead": [1, 0, 0]},
+        "up": [0, 0, 1],
+        "ground": None,
+        "air": {"density": 1.225, "viscosity": 1.5e-5},
+        "mesh": "quick",
+        "reference": {"area_mm2": None, "length_mm": None},
+        "threads": 2,
+        "run_s": 14100,
+        "solver_dir": None,
+    }
+    job = copy.deepcopy(job)
+    job.update(copy.deepcopy(changes))
+    return job
+
+
+def _why_not(program: str) -> str | None:
+    if program == "gmsh":
+        from tunel_kernel import surface
+
+        return None if surface.gmsh_version() else "gmsh does not start here"
+    from tunel_kernel import flavour
+
+    found = flavour.find(None)
+    if found is None:
+        return "no install of the solver was found"
+    return None if found.usable else f"the solver found is not usable: {found.why}"
+
+
+def pytest_collection_modifyitems(items):
+    """A marked test skips itself where its program is missing, or does not start."""
+    asked: dict[str, str | None] = {}
+    for item in items:
+        for program in ("gmsh", "openfoam"):
+            if item.get_closest_marker(program):
+                if program not in asked:
+                    asked[program] = _why_not(program)
+                if asked[program]:
+                    item.add_marker(pytest.mark.skip(reason=asked[program]))
+
+
+@pytest.fixture
+def write_job(tmp_path):
+    def write(job) -> Path:
+        path = tmp_path / "job.json"
+        # `json.dumps` writes NaN as `NaN`, which the engine's reader takes and has to refuse.
+        path.write_text(json.dumps(job))
+        return path
+
+    return write
