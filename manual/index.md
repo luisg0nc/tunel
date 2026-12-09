@@ -4,7 +4,8 @@ tunel finds out how air flows round a part made with torno. You say how fast the
 travels and whether it has a ground under it. tunel meshes the air with [gmsh](https://gmsh.info/), solves the flow
 with [OpenFOAM](https://www.openfoam.com/) on your computer, and gives you the drag, the lift or downforce and the side
 force on each part and on all of them. It shows the parts coloured by pressure, with an arrow for the wind and one for
-each force.
+each force. It can also colour the skin by friction, draw flow lines, cut a plane through the air and read values
+under the pointer.
 
 It adds one kind of item, the flow study. A study names one or more torno parts. It stands where the first one stands,
 and the parts stand where they do in the Assembly.
@@ -76,9 +77,72 @@ body first, in torno.
    stage it is in, and it has "Cancel".
 5. Open the study. The body is coloured by the pressure coefficient, with a legend, and an arrow shows the wind ahead of
    it. A faint grid marks the ground. An arrow at the centre of the force on each part points along that force, and the
-   longest is the strongest. Read the Result panel.
+   longest is the strongest. Read the Result panel. "Seeing the air" says what else the page can show.
 6. A quick study is for comparing. When you have the shape you want, ask Claude to set `"mesh": "normal"` and build
    again, and then use that number.
+
+## Seeing the air
+
+A study built with this version of tunel has more to look at than the pressure on the skin. A study built before it has
+none of the views below. Build it again and they appear.
+
+The study's page can show three contents. You pick one in the view's list of contents:
+
+- Pressure is the default: the skin coloured by the pressure coefficient.
+- Friction colours the skin by the wall shear stress, in pascals. The top of the legend is the 99th percentile, and
+  anything above it takes the last colour.
+- Flow lines draws up to 120 lines of air through the box round the parts, coloured by speed. The skin is grey.
+  A line stops where it leaves the box, runs into a part or the ground, or where the air has nearly stopped.
+
+**Reading a value.** Hold the pointer over the skin, on the pressure or the friction content, and a line by the pointer
+says "Cp -0.42, -196 Pa, shear 1.3 Pa": the pressure coefficient, the pressure in pascals (gauge, so 0 is the air far
+away) and the wall shear. Over the ground grid, an arrow or a flow line it says nothing. Where the solver wrote no shear
+for a spot, the line leaves it out.
+
+**Cut.** The Cut switch in the view's bar (or the key X) puts a plane through the air. Its two choices say which way it
+lies and what it shows.
+
+| Choice | Options |
+| --- | --- |
+| Plane | Along, across or level. Along cuts across the way the thing travels. Across cuts across its side. Level is a plane parallel to the ground. |
+| Shows | Speed or pressure. Speed uses the flow lines' scale and pressure uses the pressure legend's. |
+
+Drag the plane in the view to move it, or use the field on the switch's card. It stops at the middle of a cell of the
+air's grid, so each cell is one block of colour. Cells inside a part or under the ground have no air and are left clear.
+Cut shows on all three contents. It is offered only for a study with the new files, and your place is kept until you
+close MOLDA.
+
+## Requirements
+
+You can put a requirement on a study in the brief, and tunel checks it after each good build. There are four.
+
+| Check | Passes when |
+| --- | --- |
+| Drag under | The drag is at most `n` newtons. |
+| Downforce at least | The downforce is at least `n` newtons. A lift counts as a negative downforce. |
+| Lift at least | The lift is at least `n` newtons. |
+| Drag coefficient under | Cd is at most `cd`. |
+
+Each takes an optional `item`, one part of the study. Without it the check reads all the parts together. A drag of
+exactly the limit passes, and the words never round a figure down to the limit it is over: a drag of 9.9407 N against
+a limit of 9.94 N says "Drag 9.95 N, over 9.94 N."
+
+A check says "not checked" and why, rather than passing or failing, when the study did not settle, when a part was built
+or moved since it was solved, when it has no good build yet, or when `item` is not in the study. A result that nearly
+settled is checked, and the words end "(nearly settled)".
+
+## Comparing two solves
+
+Tick two builds of a study on the Map and Compare them. Each side shows its own result, with the figures that differ
+from the other side in bold. MOLDA also lists what changed, in tunel's words and with the speed first:
+
+- Speed, then the drag, lift or downforce and side force in all, as "Drag 310 N to 295 N (-4.8%)".
+- The same for each part, one line each. A part that one build has and the other has not reads "wing: not in #3", and
+  the rest is still compared.
+- The way ahead, the ground and the reference area, if they differ.
+- The mesh, and how well each solve settled. Two different meshes say "compare with care", since a change of mesh
+  moves the numbers on its own.
+- The builds of the parts the study read, if they differ.
 
 ## What a mesh costs
 

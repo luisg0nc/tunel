@@ -4,9 +4,12 @@ tunel is a toolkit for [MOLDA](https://molda.luisg.me), a Linux desktop workbenc
 things. tunel puts parts you made with torno in a wind tunnel. A flow study says how fast and from where the air comes,
 and whether there is a ground under the parts. tunel meshes the air with gmsh, solves the flow with OpenFOAM on your
 computer, and gives you the drag, the lift or downforce and the side force on each part and on all of them. It colours
-the parts by pressure and draws an arrow for the wind and one for each force.
+the parts by pressure and draws an arrow for the wind and one for each force. It can also colour the skin by friction,
+draw flow lines, cut a plane through the air and read the pressure and shear under the pointer. A brief can require a
+study's drag, downforce, lift or drag coefficient to stay within a figure, and Compare says what changed between two
+solves.
 
-This is the first version. It does flow outside a body, with the air taken as steady and incompressible. It does not
+This is an early version. It does flow outside a body, with the air taken as steady and incompressible. It does not
 model wheels that turn, fans, heat or flow through ducts.
 
 OpenFOAM is a program of its own that you install. tunel runs it and carries none of its code.
