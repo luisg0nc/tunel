@@ -373,6 +373,22 @@ def _opening(reader: _Reader) -> Opening:
     return Opening(name, kind, speed, flow, pressure, read_faces)
 
 
+def _inlets_too_fast(openings: tuple[Opening, ...], density: float) -> None:
+    """Holds each inlet by flow or by pressure to Mach 0.3 too: its flow over its faces' area, or the speed its total
+    pressure over the lowest outlet's would give (over 0 Pa where no outlet gives a pressure)."""
+    given = [o.pressure_pa for o in openings if o.kind == "outlet" and o.pressure_pa is not None]
+    lowest = min(given) if given else 0.0
+    for opening in openings:
+        if opening.kind != "inlet":
+            continue
+        if opening.flow_m3s is not None:
+            area = sum(face.area for face in opening.faces) * 1e-6
+            _too_fast(round(opening.flow_m3s / area, 1), f"The air at {opening.name}, its flow over its faces' area,")
+        elif opening.pressure_pa is not None:
+            speed = math.sqrt(2 * max(opening.pressure_pa - lowest, 0.0) / density)
+            _too_fast(round(speed, 1), f"The air at {opening.name}, by its pressure over the lowest outlet's,")
+
+
 def _through(job: _Reader, mesh: str) -> Job:
     items = _items(job)
     if len(items) != 1:
@@ -399,6 +415,8 @@ def _through(job: _Reader, mesh: str) -> Job:
             refs[face.ref] = opening.name
     if all(o.pressure_pa is None for o in openings):
         raise _bad("job.json: no opening gives a pressure. At least one opening must give a pressure.")
+    common = _common(job)
+    _inlets_too_fast(openings, common["air"].density)
     return Job(
         type="through",
         items=items,
@@ -408,5 +426,5 @@ def _through(job: _Reader, mesh: str) -> Job:
         mesh=mesh,
         reference=None,
         openings=openings,
-        **_common(job),
+        **common,
     )

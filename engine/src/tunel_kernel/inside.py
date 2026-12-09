@@ -1,7 +1,9 @@
 """A point inside the air's body, where the mesher keeps the cells: the middle of a bent duct's box may well be outside it.
 
-From the middle of an inlet the point steps along the inlet's inward normal, a hundredth of the body's diagonal at a
-time, until rays cast both ways along the three axes each cross the surface an odd number of times.
+From the middle of an inlet the point steps along the inlet's inward normal until rays cast both ways along the three
+axes each cross the surface an odd number of times. A step is a hundredth of the body's diagonal, or a quarter of the
+inlet's side where that is less, so that it does not step over a thin passage behind a small inlet; where no step finds
+the inside, the step is halved and the walk taken again.
 """
 
 from collections.abc import Mapping
@@ -11,9 +13,12 @@ import numpy as np
 from .events import EngineError
 from .surface import Surface
 
-#: The step, as a share of the body's box diagonal, and the most steps taken.
+#: The step, as a share of the body's box diagonal and of the side of a square of the inlet's area; the most steps of
+#: one walk; and how many times the step is halved for a walk again.
 STEP_SHARE = 0.01
+SIDE_SHARE = 0.25
 MOST_STEPS = 200
+HALVINGS = 4
 #: The rays start this share of the diagonal off the point, in a way no edge of a mesh follows, so that none runs
 #: through an edge or a corner, where it would be counted twice or not at all.
 ASIDE_SHARE = 1e-6
@@ -55,7 +60,7 @@ def contains(body: Surface, point: np.ndarray) -> bool:
     return True
 
 
-def _middle_and_inward(body: Surface, indices: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _middle_inward_area(body: Surface, indices: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
     corners = body.points[body.triangles[indices]]
     vectors = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]) / 2
     areas = np.linalg.norm(vectors, axis=1)
@@ -64,22 +69,24 @@ def _middle_and_inward(body: Surface, indices: np.ndarray) -> tuple[np.ndarray, 
     if np.linalg.norm(total) < 1e-9 * areas.sum():
         # A face that closes on itself: the way of its largest triangle.
         total = vectors[int(np.argmax(areas))]
-    return middle, -total / np.linalg.norm(total)
+    return middle, -total / np.linalg.norm(total), float(areas.sum())
 
 
 def point(body: Surface, regions: Mapping[str, np.ndarray], start: str | None = None) -> tuple[float, float, float]:
     """A point inside the body, in metres: stepped in from the middle of the opening `start` (the first, by default)."""
     name = start if start is not None else next(iter(regions))
-    middle, inward = _middle_and_inward(body, np.asarray(regions[name], dtype=np.int64))
-    diagonal = _diagonal(body)
-    for step in range(1, MOST_STEPS + 1):
-        here = middle + step * STEP_SHARE * diagonal * inward
-        if contains(body, here):
-            x, y, z = (float(v) for v in here)
-            return (x, y, z)
+    middle, inward, area = _middle_inward_area(body, np.asarray(regions[name], dtype=np.int64))
+    size = min(STEP_SHARE * _diagonal(body), SIDE_SHARE * float(np.sqrt(area)))
+    for _ in range(HALVINGS + 1):
+        for step in range(1, MOST_STEPS + 1):
+            here = middle + step * size * inward
+            if contains(body, here):
+                x, y, z = (float(v) for v in here)
+                return (x, y, z)
+        size /= 2
     raise EngineError(
         "inside",
-        f"No point inside {body.id} was found in from the opening {name}: the body may be thinner there than a hundredth "
-        "of its size, or the opening may face into it.",
+        f"No point inside {body.id} was found in from the opening {name}: the body may be thinner there than "
+        f"{size * 1000:.2g} mm, or the opening may face into it.",
         "surface",
     )

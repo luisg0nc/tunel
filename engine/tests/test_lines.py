@@ -61,6 +61,16 @@ def test_with_a_ground_no_seed_is_under_it(write_job):
     assert (seeds[:, 2] > -1.0).all()
 
 
+def test_with_up_along_minus_z_the_ground_is_at_the_box_s_top_and_the_rake_stays_on_the_items(write_job):
+    # A first part placed upside down: up is -z, so the ground (p . up = -51) is the plane z = 51, over the cube.
+    job = read(write_job(a_job(up=[0, 0, -1], ground={"offset_mm": -51.0, "moving": True})))
+    grid = a_grid(low=(-250.0, -100.0, -149.0))
+    assert grid.box_mm()[1][2] == pytest.approx(51.0)
+    seeds = lines.rake(grid, job, (a_surface("body", size=50.0),))
+    # Not one under the ground, and the rake still spans the cube's height (0 to 50, widened by a fifth).
+    assert (seeds[:, 2] < 51.0).all() and seeds[:, 2].min() < 0 and seeds[:, 2].max() > 45
+
+
 def test_no_line_has_a_point_where_there_is_no_air(job):
     grid = a_grid()
     points = grid.points_m() * 1000

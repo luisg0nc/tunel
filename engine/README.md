@@ -46,7 +46,7 @@ The end line is `{ "ok": true, "result": Result }` or `{ "ok": false, "code": st
 | Code | When |
 |---|---|
 | `job` | `job.json` cannot be read or breaks a rule below, or the arguments name no op |
-| `mach` | the wind, or an inlet's speed, is past Mach 0.3 (about 103 m/s) |
+| `mach` | the wind, or the air at an inlet (by its speed, its flow or its pressure), is past Mach 0.3 (about 103 m/s) |
 | `no_solver` | no install was found, or the one found cannot be run (said before anything is made) |
 | `surface_open` | an item's surface is not closed (naming the items; of a through study, the middle of the hole) |
 | `openings` | of a through study: a face of an opening matches no face of the body, or several, or one that another opening has; every face is named, so there is no wall; or no air went through any opening |
@@ -134,7 +134,8 @@ fills. It comes in by its inlets and leaves by its outlets, each a set of the bo
 - `openings`: 1 to 8 inlets and 1 to 8 outlets, each name once and 1 to 40 characters. An inlet gives exactly one of
   `speed_ms` (over 0, along its inward normal), `flow_m3s` (over 0, in) or `pressure_pa` (total, gauge). An outlet gives
   exactly one of `pressure_pa` (static, gauge) or `flow_m3s` (over 0, out). The others are null. At least one opening
-  gives a pressure.
+  gives a pressure. Every inlet is held to Mach 0.3 (`mach`): its speed, its flow over the sum of its faces' areas, or
+  `sqrt(2 (pressure_pa - p) / density)` with `p` the lowest outlet's pressure (0 where no outlet gives one).
 - `faces`: 1 to 32 to an opening, no ref in two. Each is what torno answers of the face: `area` in mm², `centre` in mm
   and, of a plane, its outward unit `normal`; of any other face `normal` is null and `box` is `{ "min", "max" }` in mm.
   The engine sorts the body's triangles to them by gmsh's face of each, matching a plane by area, normal and centre
@@ -300,9 +301,11 @@ its faces one patch, `outside`, which the mesher leaves with no face. The body i
 a region: `wall` and `opening_<name>` (the name made safe, and given `_2` where two would be the same), so its patches
 are `air_wall` and `air_opening_<name>`; no wall's name can match an opening's. The mesher refines on the whole body (2
 levels for `quick`, 3 for the others) with wall layers on `air_wall` alone, and keeps the cells round a point found by
-stepping in from the middle of the first inlet along its inward normal, a hundredth of the body's diagonal at a time,
-200 steps at most, until rays along the three axes, both ways, each cross the skin an odd number of times; that point
-is then put at 0.3 or 0.7 of its background cell on each axis, so no refinement brings it near a face. The background
+stepping in from the middle of the first inlet along its inward normal until rays along the three axes, both ways, each
+cross the skin an odd number of times. A step is a hundredth of the body's diagonal, or a quarter of the side of a
+square of the inlet's area where that is less; after 200 steps it is halved and the walk taken again, four times, before
+`inside`. That point is then put at 0.3 or 0.7 of its cell of the block on each axis, the block's cell being each side
+over its count of cells, so no refinement brings it near a face. The point of an outside case is put the same way. The background
 cell makes the same aims of cells as outside, worked out on the body's volume and area, and is never more than a
 quarter of the body's smallest side.
 

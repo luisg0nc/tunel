@@ -53,7 +53,10 @@ def rake(grid: Grid, job: Job, surfaces: Surfaces) -> np.ndarray:
     s_low, s_high = middle[1] - half[1], middle[1] + half[1]
     u_low, u_high = middle[2] - half[2], middle[2] + half[2]
     if job.ground is not None:
-        floor = grid.box_mm()[0] @ u if abs(u @ np.array([0, 0, 1.0])) > 1 - 1e-9 else u_low
+        # The box's corner least along up, which is its top where up is -z.
+        corners = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)])
+        low_mm, high_mm = grid.box_mm()
+        floor = float(((low_mm + corners * (high_mm - low_mm)) @ u).min()) if abs(u[2]) > 1 - 1e-9 else u_low
         u_low = max(u_low, float(floor))
     across = s_low + (np.arange(ACROSS) + 0.5) * (s_high - s_low) / ACROSS
     up = u_low + (np.arange(UP) + 0.5) * (u_high - u_low) / UP

@@ -276,6 +276,18 @@ def test_the_point_kept_is_in_the_air_ahead(tmp_path, write_job, solver):
     assert 0.1 < inside[0] < 0.3
 
 
+@pytest.mark.parametrize("wind", [
+    {"speed_ms": 20, "direction": [-1, 0, 0], "ahead": [1, 0, 0]},
+    {"speed_ms": 20, "direction": [-0.9659258, -0.2588190, 0], "ahead": [1, 0, 0]},
+])
+def test_the_point_kept_is_held_off_the_block_s_own_cells(tmp_path, write_job, solver, wind):
+    from test_case_through import held_off_the_block_s_cells
+
+    _, made, work = written(tmp_path, write_job, solver, wind=wind)
+    snappy = parse((work / "system" / "snappyHexMeshDict").read_text())
+    held_off_the_block_s_cells(work, np.array(vector(snappy["castellatedMeshControls"]["locationInMesh"])))
+
+
 @pytest.mark.openfoam
 @pytest.mark.gmsh
 def test_the_case_of_a_cube_passes_check_mesh(tmp_path, write_job):
