@@ -80,4 +80,6 @@ def test_the_nulls_fixture_has_every_key_that_may_be_null_null(tmp_path, monkeyp
 
 @pytest.mark.skipif(WRITE, reason="the fixtures are being written")
 def test_the_fixtures_are_committed_whole():
-    assert sorted(p.name for p in FIXTURES.iterdir()) == ["job.outside.json", "result.nulls.json", "result.outside.json"]
+    assert sorted(p.name for p in FIXTURES.iterdir()) == [
+        "air.tiny.bin", "air.tiny.json", "job.outside.json", "result.nulls.json", "result.outside.json",
+    ]
