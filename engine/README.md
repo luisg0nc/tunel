@@ -112,7 +112,11 @@ second (more only while the disk deletes a large case). What a kill cuts short, 
                          "force_n": [-310.2, 0.4, -88.0], "moment_nm": [0, 12, 0], "centre_mm": [1900, 0, 310] },
               "items": { "body": { "same keys": "as total" } } },
   "pressure": { "cp_min": -1.8, "cp_max": 1.0 }, "ramp": ["#00224e", "..."],
-  "seconds": { "surface": 6, "mesh": 140, "solve": 260 }, "versions": { "solver": "v2606", "gmsh": "4.15.2" } }
+  "seconds": { "surface": 6, "mesh": 140, "solve": 260 }, "versions": { "solver": "v2606", "gmsh": "4.15.2" },
+  "friction": { "max_pa": 3.2 },
+  "air": { "n": [96, 48, 48], "box_mm": { "min": [-12600, -4200, -40], "max": [8400, 6000, 5400] },
+           "speed_max_ms": 41.0, "cp_min": -1.8, "cp_max": 1.0 },
+  "lines": { "count": 120, "points": 21840 } }
 ```
 
 - `settled` is `settled` when every residual is under 1e-4 and `drag_moved` is under 0.01, `nearly` when `drag_moved`
@@ -132,15 +136,48 @@ second (more only while the disk deletes a large case). What a kill cuts short, 
   These three are the only keys of a result that may be null.
 - `cp_min` and `cp_max` are of the pressure on the skin as the solver wrote it. `ramp` runs from `cp_min` (the first
   colour) to 1.
+- `friction`, `air` and `lines` came with the second version of tunel, and every result has them now. A reader takes a
+  result without them as one of the first version's. `friction.max_pa` is where `friction.glb`'s ramp ends: the 99th
+  percentile of the skin's wall shear stress, in Pa, and 0 where the solver wrote none. `air` is `air.bin`'s header:
+  the counts, the box in mm, the most speed in m/s and the range of pressure coefficient in the air (the ramp of
+  `lines.glb` runs from 0 to `speed_max_ms`). `lines` counts the flow lines of `lines.glb` and their points.
 
 ## The out folder
 
-What stays after a solve: `flow.glb`, `flow.refs.json`, `result.json` and `run.log` (its last 2000 lines). After a
-failure, `run.log` alone. The case, which can be gigabytes, is never in `out`: it is made in `work_dir` and deleted
+What stays after a solve: `flow.glb`, `flow.refs.json`, `friction.glb`, `lines.glb`, `probe.bin`, `air.bin`,
+`result.json` and `run.log` (its last 2000 lines). After a failure, `run.log` alone. Together they stay under 12 MB for
+any study. The case, which can be gigabytes, is never in `out`: it is made in `work_dir` and deleted
 when the solve ends, whatever the end.
 
 `flow.glb` has one node to an item, named by its id: the item's skin as the mesher made it, millimetres, unlit, with
 vertex colours from `ramp` by pressure coefficient. `flow.refs.json` is `{"format":1,"nodes":{"<id>":"<id>"},"ranges":[]}`.
+A skin of more than 40 000 vertices in all is made coarser first: vertices that share a cube of a grid are merged, the
+grid as fine as keeps the study under that count, each value the mean of those merged.
+
+- `friction.glb`: the skin as `flow.glb` has it, the same nodes and vertex order, coloured by the size of the wall
+  shear stress in Pa, from 0 to `friction.max_pa` (the values over it take the last colour).
+- `lines.glb`: one node `skin`, every item's skin in one mesh, in `flow.glb`'s vertex order, unlit in a flat grey
+  (`#8a8a8a`), and one node `lines`, glTF mode 1 (LINES), with vertex colours from `ramp` by speed from 0 to
+  `air.speed_max_ms`. With no flow line, `lines` is a node with no mesh. Millimetres, Z up.
+- `probe.bin`: for each vertex of `flow.glb`, in its order over its nodes, three little-endian `float32`: the pressure
+  coefficient, the pressure in Pa (gauge, with the job's density) and the wall shear stress in Pa (NaN where the solver
+  wrote none). 12 bytes a vertex.
+- `air.bin`: the air, sampled once at the end. A header of 64 bytes, little-endian: `TNLA`, `uint32` version 1,
+  `uint32` `nx`, `ny`, `nz`, six `float32` for the box's lowest and highest corner in mm, `float32` most speed (m/s),
+  `float32` least and most pressure coefficient, then zeros. Then `nx ny nz` bytes of speed (0 to 254 over 0 to the
+  most speed, 255 for no air) and as many of pressure coefficient (0 to 254 over its range, 255 for no air), x
+  fastest, each byte for the middle of its cell. The box's axes are the frame's own. It covers the items with 1 L
+  ahead, 3 L behind, 1 L to each side and above, and 1 L below or down to the ground, L being the items' length along
+  `ahead`, and its cells are cubes: at most 96 on its longest side and 48 on the others for `quick`, 160 and 80 for
+  `normal` and `fine`. No air is a cell inside a part or under the ground, or one the solver did not answer: never a
+  value made up. Where the solver left no air that can be read, every cell is no air, there is no flow line, the
+  solve still ends `ok`, and `run.log` says why.
+
+The flow lines start from a rake of 12 by 10 seeds over the items' frontal box widened by a fifth, a quarter of L
+ahead of them, none under the ground. Each is traced both ways (fourth-order Runge-Kutta, a step of half a cell) with
+the velocity taken between the cells' middles from those with air alone. A line ends at the box, in a cell with no
+air, after 400 steps each way, or where the air is under 1 % of the wind's speed. A line of fewer than 8 points is
+dropped, and each keeps points at least a cell apart.
 
 ## The case
 
@@ -155,9 +192,16 @@ Every field's `boundaryField` begins with `#includeEtc "caseDicts/setConstraintT
 the patches the case never names (the processor patches of a run in parallel) take their type by their group.
 
 The mesher refines round each item's skin, with wall layers, and in a box over its wake, which leans the way the air
-goes with yaw or pitch. The background cell is the one that makes about 0.5 million cells for `quick`, 3 million for `normal` and 10 million for `fine` (`case.estimate`).
-With more than one thread the mesher and the solver run in parallel under `mpirun`, on at most as many processes as
+goes with yaw or pitch. The background cell is the one that makes about 0.5 million cells for `quick`, 3 million for
+`normal` and 10 million for `fine` (`case.estimate`). With more than one thread the mesher and the solver run in parallel under `mpirun`, on at most as many processes as
 the computer has cores.
+
+The air is sampled at the grid's points over the ground by a `sets` function object, `air`, with one `cloud` set, at
+the last write alone (`writeControl writeTime`): `fields (p U)`, `interpolationScheme cellPoint`, `setFormat raw`,
+not buffered, so one file a field, with a header naming its columns. The points are written in `controlDict` itself,
+about 31 MB of it at 160 x 80 x 80. A point in no cell of the mesh is left out by the solver. The reader finds each
+file's fields by its header, else by its count of columns and its name, and puts each row back in its cell by its
+coordinates, whatever the order.
 
 ## The fixtures
 
@@ -169,7 +213,8 @@ the computer has cores.
 - `result.nulls.json` is the result of the same job in free air, with no table of layers and no y+, so `ground`,
   `layers_share` and `yplus` are null.
 
-The stand-in writes the files a run would, but its numbers are made up. The tests hold both results to what the engine
+The stand-in writes the files a run would, but its numbers are made up. Both results are made on the air's grid at the
+protocol's counts (the other tests use a small one, `small_air` in `tests/conftest.py`). The tests hold both results to what the engine
 makes now, except `seconds`. After a change to the result, `TUNEL_WRITE_FIXTURES=1 uv run --no-sync pytest
 tests/test_fixtures.py` writes them again.
 
@@ -185,9 +230,11 @@ tests/test_fixtures.py` writes them again.
 | `case` | writes every file of the case and answers its steps |
 | `run` | runs a program at nice 10 within a limit, and ends everything below the engine at a cancel |
 | `logs` | the progress, the residuals and the failure words from the programs' output |
-| `read` | the forces, the skin's VTK and y+ |
-| `results` | how well it settled, the forces along the job's axes, `result.json` |
-| `glb` | `flow.glb` and its ref map |
+| `read` | the forces, the skin's VTK, y+ and the sampled cloud of the air |
+| `results` | how well it settled, the forces along the job's axes, `probe.bin`, `result.json` |
+| `glb` | `flow.glb` and its ref map, `friction.glb`, `lines.glb`, the coarser skin |
+| `air` | the grid of the air and `air.bin` |
+| `lines` | the flow lines |
 
 ## Tests
 

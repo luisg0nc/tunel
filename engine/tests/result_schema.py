@@ -39,7 +39,7 @@ def check(result, item_ids):
     _keys(
         result,
         {"protocol", "type", "settled", "residuals", "drag_moved", "iterations", "mesh", "wind", "up", "ground", "reference",
-         "forces", "pressure", "ramp", "seconds", "versions"},
+         "forces", "pressure", "ramp", "seconds", "versions", "friction", "air", "lines"},
         "result",
     )
     assert result["protocol"] == 1 and result["type"] == "outside"
@@ -75,3 +75,22 @@ def check(result, item_ids):
     assert result["ramp"] and all(isinstance(c, str) and len(c) == 7 and c.startswith("#") for c in result["ramp"])
     _keys(result["seconds"], {"surface", "mesh", "solve"}, "seconds")
     _keys(result["versions"], {"solver", "gmsh"}, "versions")
+    # Slice 2: the friction's top, the sampled air's box and the flow lines.
+    _keys(result["friction"], {"max_pa"}, "friction")
+    _number(result["friction"]["max_pa"], "friction.max_pa")
+    assert result["friction"]["max_pa"] >= 0
+    air = result["air"]
+    _keys(air, {"n", "box_mm", "speed_max_ms", "cp_min", "cp_max"}, "air")
+    assert isinstance(air["n"], list) and len(air["n"]) == 3
+    assert all(isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 160 for n in air["n"]), "air.n"
+    _keys(air["box_mm"], {"min", "max"}, "air.box_mm")
+    _vector(air["box_mm"]["min"], "air.box_mm.min")
+    _vector(air["box_mm"]["max"], "air.box_mm.max")
+    assert all(a < b for a, b in zip(air["box_mm"]["min"], air["box_mm"]["max"])), "air.box_mm"
+    for key in ("speed_max_ms", "cp_min", "cp_max"):
+        _number(air[key], f"air.{key}")
+    assert air["speed_max_ms"] > 0 and air["cp_min"] < air["cp_max"]
+    _keys(result["lines"], {"count", "points"}, "lines")
+    for key in ("count", "points"):
+        value = result["lines"][key]
+        assert isinstance(value, int) and not isinstance(value, bool) and value >= 0, f"lines.{key}"

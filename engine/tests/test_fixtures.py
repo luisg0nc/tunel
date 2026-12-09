@@ -61,6 +61,7 @@ def same_but_seconds(result, kept):
     assert without(result) == without(kept), "the fixture is not what the engine makes: write it again"
 
 
+@pytest.mark.real_grid
 def test_the_result_fixture_is_what_a_solve_of_the_job_makes(tmp_path, monkeypatch, solver_dir, cubes):
     result, kept = made(tmp_path, monkeypatch, solver_dir, "result.outside.json")
     check(kept, ["body", "wing"])
@@ -69,6 +70,7 @@ def test_the_result_fixture_is_what_a_solve_of_the_job_makes(tmp_path, monkeypat
     assert kept["ground"]["moving"] is True
 
 
+@pytest.mark.real_grid
 def test_the_nulls_fixture_has_every_key_that_may_be_null_null(tmp_path, monkeypatch, solver_dir, cubes):
     result, kept = made(tmp_path, monkeypatch, solver_dir, "result.nulls.json", ground=None, stand_in={"layers": False, "yplus": False})
     check(kept, ["body", "wing"])
