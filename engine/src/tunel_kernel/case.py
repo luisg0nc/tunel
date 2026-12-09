@@ -45,6 +45,27 @@ CONSTRAINT_TYPES = '"caseDicts/setConstraintTypes"'
 
 PATCH_ALL = '"part_.*"'
 
+# A study of flow through a part ---------------------------------------------------------------------------------------
+
+#: The level of refinement on the body's skin: the air is all near a wall, so the background is finer and the levels
+#: fewer than outside.
+THROUGH_LEVELS = {"quick": 2, "normal": 3, "fine": 3}
+#: Turbulence of the air that comes in by an opening: its intensity (a duct's is higher than the free stream's).
+THROUGH_INTENSITY = 0.05
+#: The background block is the body's box grown by this share of its size on each side.
+GROW = 0.1
+#: The background cell is at most this share of the body's smallest side, so that a passage has cells across it.
+ACROSS = 4
+#: The body's surface is one file of this name, a solid to a region, so each region's patch is `air_<solid>`.
+GEOMETRY = "air"
+#: The patch of the background block's faces, which the mesher leaves with no face: the air is inside the body.
+OUTSIDE = "outside"
+#: The field the total pressure is made in, which each opening's average is taken of.
+TOTAL = "pTotal"
+#: Of a point the mesher keeps the cells round, where it lies in a background cell along each axis: halving a cell
+#: again and again never brings either close to a face.
+SHARES_IN_CELL = (0.3, 0.7)
+
 
 @dataclass(frozen=True)
 class Step:
@@ -123,6 +144,30 @@ class Case:
     #: The box of points the air is sampled at, and those of its points asked of the solver (m).
     grid: air.Grid
     cloud: np.ndarray
+    #: Of a through study: its openings as the case has them, the wall's patch, the speed its turbulence is of, and
+    #: the function objects, which `stop_now` writes again.
+    ports: tuple["Port", ...] = ()
+    wall: str = ""
+    speed: float = 0.0
+    functions: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True, eq=False)
+class Port:
+    """An opening of a through study, as the case has it."""
+
+    name: str
+    kind: str
+    solid: str
+    patch: str
+    #: m², the outward unit normal, the middle (m) and the length round it (m), of its triangles.
+    area: float
+    normal: np.ndarray
+    middle: np.ndarray
+    perimeter: float
+    speed_ms: float | None
+    flow_m3s: float | None
+    pressure_pa: float | None
 
 
 # The dictionaries' syntax ---------------------------------------------------------------------------------------------
@@ -324,11 +369,16 @@ def _faces(box_points: np.ndarray) -> dict[str, list[tuple[int, ...]]]:
     return turned
 
 
-def _block_mesh(box: Box, cell: float, ground: bool) -> str:
+def _block_mesh(box: Box, cell: float, ground: bool, one_patch: str | None = None) -> str:
+    """The background block. With `one_patch`, every face of it is that one patch."""
     corners = np.array([box.point(fa, fs, fu) for fu in (0, 1) for fa, fs in ((0, 0), (1, 0), (1, 1), (0, 1))])
     cells = [max(1, math.ceil(length / cell)) for length in box.lengths]
     faces = _faces(corners)
     boundary: dict[str, Any] = {}
+    if one_patch is not None:
+        every = [face for listed in faces.values() for face in listed]
+        boundary[one_patch] = {"type": "patch", "faces": "(" + " ".join(_value(list(f)) for f in every) + ")"}
+        faces = {}
     for name, listed in faces.items():
         patch = "ground" if name == "bottom" and ground else name
         boundary[patch] = {"type": "wall" if patch == "ground" else "patch", "faces": "(" + " ".join(_value(list(f)) for f in listed) + ")"}
@@ -373,6 +423,31 @@ def _snappy(names: list[str], sizes_: Sizes, inside: np.ndarray, processes: int,
     geometry_["wake.stl"] = {"type": "triSurfaceMesh", "name": "wake"}
     level = sizes_.surface_level
     refinement = {name: {"level": (level, level), "patchInfo": {"type": "wall"}} for name in names}
+    return _snappy_dict(
+        geometry_,
+        refinement,
+        names,
+        {"wake": {"mode": "inside", "levels": f"((1e15 {sizes_.wake_level}))"}},
+        {'"part_.*"': {"nSurfaceLayers": sizes_.layers}},
+        sizes_,
+        inside,
+        processes,
+        aim,
+    )
+
+
+def _snappy_dict(
+    geometry_: dict[str, Any],
+    refinement: dict[str, Any],
+    names: list[str],
+    regions: dict[str, Any],
+    layers: dict[str, Any],
+    sizes_: Sizes,
+    inside: np.ndarray,
+    processes: int,
+    aim: int,
+) -> str:
+    level = sizes_.surface_level
     return dictionary(
         "snappyHexMeshDict",
         {
@@ -389,7 +464,7 @@ def _snappy(names: list[str], sizes_: Sizes, inside: np.ndarray, processes: int,
                 "features": [{"file": f'"{name}.eMesh"', "level": level} for name in names],
                 "refinementSurfaces": refinement,
                 "resolveFeatureAngle": 30,
-                "refinementRegions": {"wake": {"mode": "inside", "levels": f"((1e15 {sizes_.wake_level}))"}},
+                "refinementRegions": regions,
                 "locationInMesh": _vector(inside),
                 "allowFreeStandingZoneFaces": True,
             },
@@ -405,7 +480,7 @@ def _snappy(names: list[str], sizes_: Sizes, inside: np.ndarray, processes: int,
             },
             "addLayersControls": {
                 "relativeSizes": True,
-                "layers": {'"part_.*"': {"nSurfaceLayers": sizes_.layers}},
+                "layers": layers,
                 "expansionRatio": 1.2,
                 "finalLayerThickness": 0.5,
                 "minThickness": 0.1,
@@ -580,6 +655,10 @@ def control_dict(
 ) -> str:
     """The run's control. With `stop_now` the solver writes at its next iteration and ends there, which is how a run
     that has settled is stopped: the solver reads this file again at each iteration."""
+    return _control(_functions(job, names, patches, centre, cap, cloud), cap, stop_now)
+
+
+def _control(functions: dict[str, Any], cap: int, stop_now: bool) -> str:
     return dictionary(
         "controlDict",
         {
@@ -598,7 +677,7 @@ def control_dict(
             "timeFormat": "general",
             "timePrecision": 6,
             "runTimeModifiable": True,
-            "functions": _functions(job, names, patches, centre, cap, cloud),
+            "functions": functions,
         },
     )
 
@@ -649,8 +728,12 @@ def _inside(g: Geometry, box: Box, cell: float) -> np.ndarray:
     return box.point(fa, 0.5, 0.5) + 0.0987654 * cell * (box.s + box.u)
 
 
-def write(job: Job, surfaces: surface.Surfaces, solver: Solver, work: Path) -> Case:
-    """Writes the case into `work` and answers it with its steps."""
+def write(job: Job, surfaces: surface.Surfaces, solver: Solver, work: Path, regions: Mapping[str, np.ndarray] | None = None) -> Case:
+    """Writes the case into `work` and answers it with its steps. A through study takes the body's `regions`."""
+    if job.through:
+        if regions is None:
+            raise ValueError("a through study's case needs the body's regions")
+        return _write_through(job, surfaces[0], regions, solver, work)
     g, sized = _settled(job, surfaces)
     box = air_box(g)
     processes = max(1, min(job.threads, physical_cores()))
@@ -696,6 +779,10 @@ def write(job: Job, surfaces: surface.Surfaces, solver: Solver, work: Path) -> C
     for relative, text in files.items():
         (work / relative).write_text(text)
 
+    return Case(work, _steps(solver, processes), processes, sized, ground_mm, centre, patches, names, cap, velocity, k, omega, grid, cloud)
+
+
+def _steps(solver: Solver, processes: int) -> list[Step]:
     flags = solver.env.get("FOAM_MPIRUN_FLAGS", "").split()
 
     def parallel(*argv: str) -> list[str]:
@@ -710,7 +797,7 @@ def write(job: Job, surfaces: surface.Surfaces, solver: Solver, work: Path) -> C
         Step("start", "potentialFoam", parallel("potentialFoam", "-writephi")),
         Step("solve", "simpleFoam", parallel("simpleFoam")),
     ]
-    return Case(work, steps, processes, sized, ground_mm, centre, patches, names, cap, velocity, k, omega, grid, cloud)
+    return steps
 
 
 def place_fields(case: Case) -> None:
@@ -728,5 +815,288 @@ def stop_now(case: Case, job: Job) -> None:
     written."""
     path = case.folder / "system" / "controlDict"
     fresh = path.with_name("controlDict.new")
-    fresh.write_text(control_dict(job, case.names, case.patches, case.centre, case.cap, case.cloud, stop_now=True))
+    if case.functions is not None:
+        fresh.write_text(_control(case.functions, case.cap, True))
+    else:
+        fresh.write_text(control_dict(job, case.names, case.patches, case.centre, case.cap, case.cloud, stop_now=True))
     os.replace(fresh, path)
+
+
+# The case of a study of flow through a part ---------------------------------------------------------------------------
+
+
+def _volume_of(body: surface.Surface) -> float:
+    """The volume a closed surface turned outward holds, m³."""
+    a, b, c = (body.points[body.triangles[:, i]] for i in range(3))
+    return abs(float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum())) / 6
+
+
+def _area_of(body: surface.Surface) -> float:
+    a, b, c = (body.points[body.triangles[:, i]] for i in range(3))
+    return float(np.linalg.norm(np.cross(b - a, c - a), axis=1).sum()) / 2
+
+
+def through_count(volume: float, area: float, cell: float, level: int, layers: int) -> float:
+    """About how many cells the mesher makes of the air inside a body: the background, a band of cells along the skin at
+    each level (no more than the whole), and the wall layers."""
+    total = volume / cell**3
+    for at in range(1, level + 1):
+        size = cell / 2**at
+        band = min(volume, area * BETWEEN * size)
+        total += band * (1 / size**3 - 1 / (2 * size) ** 3)
+    return total + area * layers / (cell / 2**level) ** 2
+
+
+def through_sizes(job: Job, body: surface.Surface) -> Sizes:
+    """The background cell that makes the aim of the mesh's size, and no larger than a share of the body's least side."""
+    level, layers, aim = THROUGH_LEVELS[job.mesh], LAYERS[job.mesh], AIMS[job.mesh]
+    volume, area = _volume_of(body), _area_of(body)
+    extent = body.box[1] - body.box[0]
+    diagonal = float(np.linalg.norm(extent))
+    low, high = diagonal / 1e5, diagonal * 10
+    for _ in range(100):
+        middle = math.sqrt(low * high)
+        if through_count(volume, area, middle, level, layers) > aim:
+            low = middle
+        else:
+            high = middle
+    cell = min(high, float(extent.min()) / ACROSS)
+    return Sizes(cell, level, 0, layers, round(through_count(volume, area, cell, level, layers)))
+
+
+def _ports(job: Job, body: surface.Surface, regions: Mapping[str, np.ndarray]) -> tuple[Port, ...]:
+    solids = regions_names([o.name for o in job.openings])
+    found = []
+    for opening in job.openings:
+        indices = np.asarray(regions[opening.name], dtype=np.int64)
+        triangles = body.triangles[indices]
+        corners = body.points[triangles]
+        vectors = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]) / 2
+        areas = np.linalg.norm(vectors, axis=1)
+        normal = vectors.sum(axis=0)
+        normal = normal / np.linalg.norm(normal) if np.linalg.norm(normal) > 0 else normal
+        sides = np.sort(triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+        edges, count = np.unique(sides, axis=0, return_counts=True)
+        rim = edges[count == 1]
+        perimeter = float(np.linalg.norm(body.points[rim[:, 1]] - body.points[rim[:, 0]], axis=1).sum())
+        middle = (areas @ corners.mean(axis=1)) / areas.sum()
+        solid = solids[opening.name]
+        found.append(
+            Port(opening.name, opening.kind, solid, f"{GEOMETRY}_{solid}", float(areas.sum()), normal, middle, perimeter,
+                 opening.speed_ms, opening.flow_m3s, opening.pressure_pa)
+        )
+    return tuple(found)
+
+
+def regions_names(names: Sequence[str]) -> dict[str, str]:
+    from .regions import solid_names
+
+    return solid_names(names)
+
+
+def through_speed(job: Job, ports: Sequence[Port]) -> float:
+    """The speed the air comes in at, about: by an inlet's speed, its flow over its area, or the speed its pressure
+    over the outlets' lowest would give. The most of the inlets', and never under 0.1 m/s."""
+    given = [p.pressure_pa for p in ports if p.kind == "outlet" and p.pressure_pa is not None]
+    lowest = min(given) if given else 0.0
+    speeds = []
+    for port in ports:
+        if port.kind != "inlet":
+            continue
+        if port.speed_ms is not None:
+            speeds.append(port.speed_ms)
+        elif port.flow_m3s is not None:
+            speeds.append(port.flow_m3s / port.area)
+        elif port.pressure_pa is not None:
+            speeds.append(math.sqrt(2 * max(port.pressure_pa - lowest, 0.0) / job.air.density))
+    return max([0.1, *speeds])
+
+
+def _through_boundary(name: str, job: Job, ports: Sequence[Port], wall: str, k: float, omega: float) -> dict[str, Any]:
+    """Each patch's condition of one field: the block's faces (which keep no face), the wall, and each opening."""
+    density = job.air.density
+    still = _uniform([0.0, 0.0, 0.0])
+    conditions: dict[str, Any] = {"#includeEtc": CONSTRAINT_TYPES}
+    conditions[OUTSIDE] = {"type": "calculated", "value": _uniform(0.0)} if name == "nut" else {"type": "zeroGradient"}
+    conditions[wall] = {
+        "U": {"type": "noSlip"},
+        "p": {"type": "zeroGradient"},
+        "k": {"type": "kqRWallFunction", "value": _uniform(k)},
+        "omega": {"type": "omegaWallFunction", "value": _uniform(omega)},
+        "nut": {"type": "nutUSpaldingWallFunction", "value": _uniform(0.0)},
+    }[name]
+    for port in ports:
+        inlet = port.kind == "inlet"
+        if name == "U":
+            if inlet and port.speed_ms is not None:
+                condition = {"type": "fixedValue", "value": _uniform(-port.normal * port.speed_ms)}
+            elif port.flow_m3s is not None:
+                # Positive into the air at an inlet, out of it at an outlet, as the job gives it.
+                kind = "flowRateInletVelocity" if inlet else "flowRateOutletVelocity"
+                condition = {"type": kind, "volumetricFlowRate": port.flow_m3s}
+                if inlet:
+                    condition["extrapolateProfile"] = False
+                condition["value"] = still
+            else:
+                # By a pressure: out as it comes, and back in by the part of the velocity along the normal.
+                condition = {"type": "pressureInletOutletVelocity", "value": still}
+        elif name == "p":
+            if port.pressure_pa is None:
+                condition = {"type": "zeroGradient"}
+            elif inlet:
+                total = _uniform(port.pressure_pa / density)
+                condition = {"type": "totalPressure", "p0": total, "value": total}
+            else:
+                condition = {"type": "fixedValue", "value": _uniform(port.pressure_pa / density)}
+        elif name == "nut":
+            condition = {"type": "calculated", "value": _uniform(0.0)}
+        else:
+            value = _uniform(k if name == "k" else omega)
+            condition = {"type": "inletOutlet", "inletValue": value, "value": value}
+        conditions[port.patch] = condition
+    return conditions
+
+
+def _through_field(name: str, job: Job, ports: Sequence[Port], wall: str, k: float, omega: float) -> str:
+    kind, dimensions = FIELDS[name]
+    inside = {"U": _uniform([0.0, 0.0, 0.0]), "p": _uniform(0.0), "k": _uniform(k), "omega": _uniform(omega), "nut": _uniform(0.0)}[name]
+    return dictionary(
+        name, {"dimensions": dimensions, "internalField": inside, "boundaryField": _through_boundary(name, job, ports, wall, k, omega)}, kind
+    )
+
+
+def _through_functions(job: Job, skin: str, wall: str, ports: Sequence[Port], cloud: np.ndarray) -> dict[str, Any]:
+    def on(port: Port, operation: str, fields: str) -> dict[str, Any]:
+        return {
+            "type": "surfaceFieldValue",
+            "libs": "(fieldFunctionObjects)",
+            "regionType": "patch",
+            "name": port.patch,
+            "operation": operation,
+            "fields": fields,
+            "writeFields": False,
+            "writeControl": "timeStep",
+            "writeInterval": 1,
+            "log": True,
+        }
+
+    surfaces = {"type": "surfaces", "libs": "(sampling)", "writeControl": "writeTime", "surfaceFormat": "vtk",
+                "formatOptions": {"vtk": {"format": "ascii", "legacy": True}}, "interpolationScheme": "cellPoint"}
+    # The total pressure, made at each iteration before it is averaged on the openings. With rhoInf 1 it stays the
+    # solver's pressure over density, as p is.
+    functions: dict[str, Any] = {
+        TOTAL: {"type": "pressure", "libs": "(fieldFunctionObjects)", "mode": "total", "rho": "rhoInf", "rhoInf": 1,
+                "result": TOTAL, "executeControl": "timeStep", "executeInterval": 1, "writeControl": "writeTime"},
+    }
+    for i, port in enumerate(ports):
+        functions[f"flow_{i}"] = on(port, "sum", "(phi)")
+        functions[f"pressure_{i}"] = on(port, "areaAverage", f"(p {TOTAL})")
+    functions["yPlus"] = {"type": "yPlus", "libs": "(fieldFunctionObjects)", "writeControl": "writeTime"}
+    functions["wallShearStress"] = {"type": "wallShearStress", "libs": "(fieldFunctionObjects)", "patches": f"({wall})", "writeControl": "writeTime"}
+    functions["skin"] = {**surfaces, "fields": "(p wallShearStress)", "surfaces": {skin: {"type": "patch", "patches": f"({wall})", "triangulate": True}}}
+    functions["openings"] = {
+        **surfaces,
+        "fields": "(p U)",
+        "surfaces": {port.solid: {"type": "patch", "patches": f"({port.patch})", "triangulate": True} for port in ports},
+    }
+    functions["air"] = {
+        "type": "sets",
+        "libs": "(sampling)",
+        "writeControl": "writeTime",
+        "fields": "(p U)",
+        "interpolationScheme": "cellPoint",
+        "setFormat": "raw",
+        "formatOptions": {"raw": {"buffer": False, "precision": 8}},
+        "sets": {"cloud": {"type": "cloud", "axis": "xyz", "points": air.cloud_text(cloud)}},
+    }
+    return functions
+
+
+def _kept_point(body: surface.Surface, point: np.ndarray, low: np.ndarray, cell: float) -> np.ndarray:
+    """The point moved within its background cell to a share that no halving of the cell brings near a face, along
+    each axis, where it stays inside the body."""
+    from . import inside
+
+    kept = np.asarray(point, dtype=float).copy()
+    for axis in range(3):
+        floor = math.floor((kept[axis] - low[axis]) / cell)
+        tries = sorted(SHARES_IN_CELL, key=lambda share: abs(low[axis] + (floor + share) * cell - kept[axis]))
+        for share in tries:
+            moved = kept.copy()
+            moved[axis] = low[axis] + (floor + share) * cell
+            if inside.contains(body, moved):
+                kept = moved
+                break
+    return kept
+
+
+def _write_through(job: Job, body: surface.Surface, regions: Mapping[str, np.ndarray], solver: Solver, work: Path) -> Case:
+    from . import inside
+
+    sized = through_sizes(job, body)
+    processes = max(1, min(job.threads, physical_cores()))
+    names = surface.safe_names([body.id])
+    ports = _ports(job, body, regions)
+    wall_solid = "wall"
+    wall = f"{GEOMETRY}_{wall_solid}"
+    cap = CAPS[job.mesh]
+    speed = through_speed(job, ports)
+    k = 1.5 * (THROUGH_INTENSITY * speed) ** 2
+    omega = k / (VISCOSITY_RATIO * job.air.viscosity)
+
+    extent = body.box[1] - body.box[0]
+    low, high = body.box[0] - GROW * extent, body.box[1] + GROW * extent
+    axes = np.eye(3)
+    box = Box(low.copy(), axes[0], axes[1], axes[2], tuple(float(v) for v in high - low))
+    first = next(o.name for o in job.openings if o.kind == "inlet")
+    kept = _kept_point(body, np.array(inside.point(body, regions, first)), low, sized.cell)
+
+    for folder in ("system", "constant/triSurface", "0.orig"):
+        (work / folder).mkdir(parents=True, exist_ok=True)
+    from .regions import wall as wall_of
+
+    solids = {wall_solid: wall_of(body, regions), **{port.solid: regions[port.name] for port in ports}}
+    surface.write_stl((body,), work / "constant" / "triSurface" / f"{GEOMETRY}.stl", regions=solids)
+    grid = air.body_grid(job, (body,))
+    cloud = grid.points_m()
+    functions = _through_functions(job, names[0], wall, ports, cloud)
+    level = sized.surface_level
+    refinement = {
+        GEOMETRY: {
+            "level": (level, level),
+            "patchInfo": {"type": "wall"},
+            "regions": {port.solid: {"level": (level, level), "patchInfo": {"type": "patch"}} for port in ports},
+        }
+    }
+    snappy = _snappy_dict(
+        {f"{GEOMETRY}.stl": {"type": "triSurfaceMesh", "name": GEOMETRY}},
+        refinement,
+        [GEOMETRY],
+        {},
+        {wall: {"nSurfaceLayers": sized.layers}},
+        sized,
+        kept,
+        processes,
+        AIMS[job.mesh],
+    )
+    files = {
+        "system/blockMeshDict": _block_mesh(box, sized.cell, False, one_patch=OUTSIDE),
+        "system/surfaceFeatureExtractDict": _features([GEOMETRY]),
+        "system/snappyHexMeshDict": snappy,
+        "system/controlDict": _control(functions, cap, False),
+        "system/fvSchemes": _schemes(),
+        "system/fvSolution": _solution(),
+        "system/decomposeParDict": dictionary("decomposeParDict", {"numberOfSubdomains": processes, "method": "scotch"}),
+        "constant/transportProperties": dictionary("transportProperties", {"transportModel": "Newtonian", "nu": job.air.viscosity}),
+        "constant/turbulenceProperties": dictionary(
+            "turbulenceProperties", {"simulationType": "RAS", "RAS": {"RASModel": "kOmegaSST", "turbulence": "on", "printCoeffs": "on"}}
+        ),
+    }
+    for name in FIELDS:
+        files[f"0.orig/{name}"] = _through_field(name, job, ports, wall, k, omega)
+    for relative, text in files.items():
+        (work / relative).write_text(text)
+    return Case(
+        work, _steps(solver, processes), processes, sized, None, (body.box[0] + body.box[1]) / 2, [wall], names, cap,
+        np.zeros(3), k, omega, grid, cloud, ports=ports, wall=wall, speed=speed, functions=functions,
+    )

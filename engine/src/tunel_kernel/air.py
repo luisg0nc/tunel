@@ -112,6 +112,21 @@ def grid(job: Job, surfaces: Surfaces, ground_mm: float | None) -> Grid:
     return Grid((int(n[0]), int(n[1]), int(n[2])), low_mm, cell)
 
 
+def body_grid(job: Job, surfaces: Surfaces) -> Grid:
+    """The box of points over the body of a through study: its own box, along the frame's axes, grown to whole cubic
+    cells, as many as the mesh allows on its longest side."""
+    points = np.concatenate([s.points for s in surfaces]) * 1000
+    low, high = points.min(axis=0), points.max(axis=0)
+    extent = np.maximum(high - low, 1e-9)
+    most, rest = COUNTS[job.mesh]
+    limits = np.full(3, rest)
+    limits[int(np.argmax(extent))] = most
+    cell = float((extent / limits).max())
+    n = np.maximum(1, np.ceil(extent / cell - 1e-9)).astype(int)
+    low_mm = low - (n * cell - extent) / 2
+    return Grid((int(n[0]), int(n[1]), int(n[2])), low_mm, cell)
+
+
 def _bytes(values: np.ndarray, low: float, high: float, air: np.ndarray) -> np.ndarray:
     scaled = np.rint((np.where(air, values, low) - low) / (high - low) * STEPS)
     return np.where(air, np.clip(scaled, 0, STEPS), NO_AIR).astype(np.uint8)

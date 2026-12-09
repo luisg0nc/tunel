@@ -141,9 +141,11 @@ TEE = [(i, 0, 0) for i in range(4)] + [(4, j, 0) for j in range(-2, 3)]
 U_BEND = [(i, 0, 0) for i in range(5)] + [(4, j, 0) for j in (1, 2)] + [(i, 3, 0) for i in range(5)]
 
 
-def plane_face(ref, body, axis, side, plane_mm):
-    """The job's face of the body's face in one plane: its area, centre and outward normal, as torno would answer."""
+def plane_face(ref, body, axis, side, plane_mm, near=None):
+    """The job's face of the body's face in one plane: its area, centre and outward normal, as torno would answer. Of
+    several in that plane, the one whose centre is nearest `near` (mm)."""
     pts = body.points * 1000
+    found = []
     for tag in np.unique(body.faces):
         chosen = body.triangles[body.faces == tag]
         corners = pts[chosen]
@@ -153,5 +155,9 @@ def plane_face(ref, body, axis, side, plane_mm):
         n /= np.linalg.norm(n)
         if np.isclose(n[axis], side) and np.allclose(corners[..., axis], plane_mm):
             centre = (areas @ corners.mean(axis=1)) / areas.sum()
-            return {"ref": ref, "area": float(areas.sum()), "centre": centre.tolist(), "normal": n.round(9).tolist()}
-    raise AssertionError("no such face")
+            found.append({"ref": ref, "area": float(areas.sum()), "centre": centre.tolist(), "normal": n.round(9).tolist()})
+    assert found, "no such face"
+    if near is None:
+        assert len(found) == 1, "more than one such face"
+        return found[0]
+    return min(found, key=lambda f: np.linalg.norm(np.subtract(f["centre"], near)))
