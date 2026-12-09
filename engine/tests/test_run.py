@@ -135,6 +135,14 @@ def test_a_program_is_not_handed_the_engine_s_python_path(tmp_path):
     assert seen == ["[]"]
 
 
+def test_a_program_is_told_the_folder_it_runs_in(tmp_path):
+    """The install's environment has the `PWD` its bashrc was sourced in, and each of its programs warns that `PWD` is
+    not its folder when it is handed that one."""
+    seen: list[str] = []
+    run.program(["printenv", "PWD"], cwd=tmp_path, env={**os.environ, "PWD": "/elsewhere"}, log=tmp_path / "log", timeout_s=30, on_line=seen.append)
+    assert seen == [str(tmp_path)]
+
+
 def test_it_runs_at_nice_10(tmp_path):
     seen: list[str] = []
     run.program(["sh", "-c", "cut -d' ' -f19 /proc/self/stat"], cwd=tmp_path, env=dict(os.environ), log=tmp_path / "log", timeout_s=30, on_line=seen.append)

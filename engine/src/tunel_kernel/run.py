@@ -123,6 +123,8 @@ def program(
     given = dict(env)
     # The engine is run from its source through PYTHONPATH, which is the engine's alone: no program is handed it.
     given.pop("PYTHONPATH", None)
+    # The install's environment has the folder its bashrc was sourced in: each program warns of a `PWD` not its own.
+    given["PWD"] = str(Path(cwd).resolve())
     name = Path(argv[0]).name
     deadline = time.monotonic() + timeout_s
     with open(log, "ab") as out:
