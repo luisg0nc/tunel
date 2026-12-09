@@ -28,6 +28,31 @@ def a_job(**changes):
     return job
 
 
+def _why_not(program: str) -> str | None:
+    if program == "gmsh":
+        from tunel_kernel import surface
+
+        return None if surface.gmsh_version() else "gmsh does not start here"
+    from tunel_kernel import flavour
+
+    found = flavour.find(None)
+    if found is None:
+        return "no install of the solver was found"
+    return None if found.usable else f"the solver found is not usable: {found.why}"
+
+
+def pytest_collection_modifyitems(items):
+    """A marked test skips itself where its program is missing, or does not start."""
+    asked: dict[str, str | None] = {}
+    for item in items:
+        for program in ("gmsh", "openfoam"):
+            if item.get_closest_marker(program):
+                if program not in asked:
+                    asked[program] = _why_not(program)
+                if asked[program]:
+                    item.add_marker(pytest.mark.skip(reason=asked[program]))
+
+
 @pytest.fixture
 def write_job(tmp_path):
     def write(job) -> Path:
