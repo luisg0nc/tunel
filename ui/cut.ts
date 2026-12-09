@@ -12,7 +12,27 @@ import { hasAir } from '../main/protocol'
 import type { FlowShown } from '../main/window'
 import { type Air, NO_AIR, readAir, TOP_BYTE } from './air'
 
-type Drawn = NonNullable<FlowShown['drawn']>
+/**
+ * What the cut needs of the build drawn, of either shape: the colours and the range they stand for (a coefficient outside,
+ * pascals through a part), and the two ways that set the plane's axes.
+ */
+interface Cutting {
+  build: number
+  newest: boolean
+  /** Whether the build wrote an air.bin. */
+  air: boolean
+  ramp: string[]
+  range: { min: number; max: number }
+  up: Vec3
+  direction: Vec3
+}
+
+/** The cut's part of what the main side told; null for a build it told nothing of. */
+function cuttingOf({ drawn, through }: FlowShown): Cutting | null {
+  if (through) return { build: through.build, newest: through.newest, air: through.result.air !== undefined, ramp: through.ramp, range: through.legend, up: through.up, direction: through.direction }
+  if (!drawn) return null
+  return { build: drawn.build, newest: drawn.newest, air: hasAir(drawn.result), ramp: drawn.ramp, range: drawn.cp, up: drawn.result.up, direction: drawn.result.wind.direction }
+}
 type Which = 'speed' | 'pressure'
 type Axis = 0 | 1 | 2
 type Cut = 'along' | 'across' | 'level'
@@ -76,8 +96,9 @@ export interface Slice {
 
 /**
  * The slice `index` of the grid across `axis`, of the speed or the pressure, coloured by `ramp`. The speed's bytes lie
- * over the ramp as they are. The pressure's lie over the air's own range of Cp, which is not the legend's, so each is
- * put where its Cp stands in `range`, the legend's, and a colour means what the legend says.
+ * over the ramp as they are. The pressure's lie over the air's own range (Cp of a thing in the wind, Pa through a part),
+ * which is not the legend's, so each is put where its value stands in `range`, the legend's, and a colour means what the
+ * legend says.
  */
 export function sliceOf(air: Air, which: Which, axis: Axis, index: number, ramp: string[], range?: { min: number; max: number }): Slice {
   const [u, v] = inPlane(axis)
@@ -195,7 +216,7 @@ export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: La
     const tool = (id: (typeof TOOLS)[number]) => host.scene.tools.state(item.id, id)
     let live = true
     /** What the main side said of the build drawn, and the air of it once it is read. */
-    let drawn: Drawn | null = null
+    let drawn: Cutting | null = null
     let air: { build: number; air: Air } | null = null
     /** Counts what was asked of the main side, and of the file: an answer that comes after a newer question is dropped. */
     let asked = 0
@@ -221,11 +242,11 @@ export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: La
       remove()
       if (!live || !air || !drawn || !isOn()) return layer.redraw()
       const { air: grid } = air
-      const axes = axesOf(drawn.result.up, drawn.result.wind.direction)
+      const axes = axesOf(drawn.up, drawn.direction)
       const axis = axes[(tool('cut-axis').get().choice ?? 'along') as Cut] ?? axes.along
       const which: Which = tool('cut-value').get().choice === 'pressure' ? 'pressure' : 'speed'
       const index = sliceIndex(grid.n[axis], store.get(key))
-      const slice = sliceOf(grid, which, axis, index, drawn.ramp, drawn.cp)
+      const slice = sliceOf(grid, which, axis, index, drawn.ramp, drawn.range)
       const [u, v] = inPlane(axis)
       const cell = (grid.max[axis] - grid.min[axis]) / grid.n[axis]
       const along = grid.min[axis] + (index + 0.5) * cell
@@ -268,7 +289,7 @@ export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: La
     /** Reads the air of the build drawn, when the switch is on and it is not read yet, and shows the plane. */
     async function refresh(): Promise<void> {
       const build = ctx.build?.number
-      if (!live || !isOn() || build === undefined || !drawn || !hasAir(drawn.result)) return show()
+      if (!live || !isOn() || build === undefined || !drawn || !drawn.air) return show()
       if (air?.build === build) return show()
       const turn = ++loading
       try {
@@ -300,11 +321,11 @@ export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: La
         return
       }
       if (!live || turn !== asked) return
-      drawn = told.drawn
+      drawn = cuttingOf(told)
       if (air?.build !== build) air = null
       // Only a layer that draws the newest good build says what the item offers: a side of Compare may draw an older one.
-      if (told.drawn?.newest) {
-        const offer = hasAir(told.drawn.result) ? null : { shown: false as const }
+      if (drawn?.newest) {
+        const offer = drawn.air ? null : { shown: false as const }
         for (const id of TOOLS) {
           try {
             tool(id).offer(offer)

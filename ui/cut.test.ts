@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readAir } from './air'
 import { axesOf, colourOf, createCutStore, cutAttach, cutTools, sliceIndex, sliceOf } from './cut'
 import { airFile } from './testAir'
-import { shown, uiRig } from './testUi'
+import { shown, throughShown, uiRig } from './testUi'
 
 // jsdom draws on no canvas.
 beforeEach(() => vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null))
@@ -428,5 +428,60 @@ describe('the card', () => {
     store.set('p1 s1', 0.9)
     expect(Number(field.value)).toBeCloseTo(0.2, 6)
     expect(el.children).toHaveLength(0)
+  })
+})
+
+describe('the plane, for air through a part', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  // The part's air comes in along +y here, its pressure bytes are in Pa over -20..80, and the legend's range is 0..60.
+  const inPa = (rig: ReturnType<typeof uiRig>): void => {
+    rig.shown = throughShown(3, {}, undefined, { ramp: RAMP, legend: { min: 0, max: 60 }, direction: [0, 1, 0], up: [0, 0, 1] })
+  }
+  const file = () => airFile({ cpMin: -20, cpMax: 80, pressure: () => 100 })
+
+  it('is offered for a build of air through a part, and draws the plane along the way the air comes in', async () => {
+    const { group, tools } = cutRig(file(), inPa)
+    await vi.waitFor(() => expect(tools.offers.size).toBe(3))
+    for (const id of ['cut', 'cut-axis', 'cut-value']) expect(tools.offers.get(id)).toBeNull()
+    tools.set('cut', { active: true })
+    await vi.waitFor(() => expect(planeOf(group)).toBeDefined())
+    // Along is the plane the air runs through: of y here, the middle of three cells.
+    tools.set('cut-axis', { choice: 'along' })
+    await vi.waitFor(() => expect(new THREE.Box3().setFromObject(planeOf(group)!).min.y).toBeCloseTo(-100 + 1.5 * 100, 4))
+  })
+
+  it('colours the pressure by what it is in Pa against the legend, which is not the air\'s own range', async () => {
+    const { group, tools } = cutRig(file(), inPa)
+    await vi.waitFor(() => expect(tools.offers.size).toBe(3))
+    tools.set('cut', { active: true })
+    tools.set('cut-value', { choice: 'pressure' })
+    await vi.waitFor(() => {
+      const data = ((planeOf(group)!.material as THREE.MeshBasicMaterial).map as THREE.DataTexture).image.data as Uint8Array
+      // Byte 100 of 254 over -20..80 is 19.4 Pa, which stands at 32 percent of 0..60.
+      const [r, g, b] = colourOf(RAMP, ((-20 + (100 / 254) * 100 - 0) / 60) * 254)
+      expect([...data.slice(0, 3)]).toEqual([r, g, b])
+    })
+  })
+
+  it('leaves the speed as the bytes lie, over the ramp', async () => {
+    const { group, tools } = cutRig(file(), inPa)
+    await vi.waitFor(() => expect(tools.offers.size).toBe(3))
+    tools.set('cut', { active: true })
+    await vi.waitFor(() => expect(planeOf(group)).toBeDefined())
+    tools.set('cut-value', { choice: 'speed' })
+    await vi.waitFor(() => {
+      const data = ((planeOf(group)!.material as THREE.MeshBasicMaterial).map as THREE.DataTexture).image.data as Uint8Array
+      expect(data[3]).toBe(255)
+    })
+  })
+
+  it('is read again for another build of a study that turned from the one shape to the other', async () => {
+    const { tools, rig, fetched } = cutRig(file(), inPa)
+    await vi.waitFor(() => expect(tools.offers.size).toBe(3))
+    rig.shown = shown(4, { drawn: { ...shown(4).drawn!, ramp: RAMP } })
+    rig.built(4)
+    tools.set('cut', { active: true })
+    await vi.waitFor(() => expect(fetched).toContain('molda-project://p1/tunel/builds/s1/4/air.bin'))
   })
 })
