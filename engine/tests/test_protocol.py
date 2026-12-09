@@ -61,3 +61,60 @@ def test_a_cancel_ends_cancelled_never_crash(monkeypatch, capsys, tmp_path, writ
     assert engine.main(["solve", "--job", str(write_job(a_job())), "--out", str(tmp_path / "out")]) == 143
     last = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert last == {"ok": False, "code": "cancelled", "message": "The solve was cancelled.", "at": "solve"}
+
+
+def _alive(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as stat:
+            return stat.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+@pytest.mark.gmsh
+def test_a_cancel_mid_run_ends_the_programs_and_the_case_well_inside_the_host_s_wait(tmp_path):
+    """The host sends SIGTERM, and kills the group 2 s later. The engine ends its programs, then deletes the case, then
+    says `cancelled`, well before."""
+    import os
+    import signal
+    import time
+
+    from conftest import IDENTITY
+    from test_flavour import ESI, an_install
+    from tunel_kernel import surface
+
+    install = an_install(tmp_path / "solver", exports=ESI)
+    pids = tmp_path / "pids"
+    # A mesher that runs long, with a program of its own under it.
+    (install / "bin" / "blockMesh").write_text(f'#!/bin/sh\necho $$ >> "{pids}"\nsleep 60 &\necho $! >> "{pids}"\nwait\n')
+    (tmp_path / "make.geo").write_text('SetFactory("OpenCASCADE");\nBox(1) = {0, 0, 0, 100, 100, 100};\nSave "cube.step";\n')
+    subprocess.run(surface.gmsh_command("make.geo", "-0", "-nopopup"), cwd=tmp_path, check=True, capture_output=True, timeout=60)
+    work = tmp_path / "work"
+    job = a_job(items=[{"id": "cube", "step": str(tmp_path / "cube.step"), "matrix": IDENTITY}], threads=1, solver_dir=str(install), work_dir=str(work))
+    (tmp_path / "job.json").write_text(json.dumps(job))
+    command = [sys.executable, "-m", "tunel_kernel", "solve", "--job", str(tmp_path / "job.json"), "--out", str(tmp_path / "out")]
+    engine_run = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+    try:
+        deadline = time.monotonic() + 60
+        while not (pids.exists() and len(pids.read_text().split()) == 2):
+            assert engine_run.poll() is None, "the engine ended before its mesher started"
+            assert time.monotonic() < deadline, "the mesher never started"
+            time.sleep(0.02)
+        assert len(list(work.iterdir())) == 1
+        sent = time.monotonic()
+        engine_run.send_signal(signal.SIGTERM)
+        said, _ = engine_run.communicate(timeout=10)
+        took = time.monotonic() - sent
+        assert engine_run.returncode == 143
+        last = json.loads(said.splitlines()[-1])
+        assert (last["ok"], last["code"], last["message"]) == (False, "cancelled", "The solve was cancelled.")
+        assert took < 1.0, f"the cancel took {took:.2f} s"
+        assert not any(_alive(int(pid)) for pid in pids.read_text().split())
+        assert list(work.iterdir()) == []
+    finally:
+        if engine_run.poll() is None:
+            os.killpg(engine_run.pid, signal.SIGKILL)
+            engine_run.wait()
+        for pid in pids.read_text().split() if pids.exists() else []:
+            if _alive(int(pid)):
+                os.kill(int(pid), signal.SIGKILL)

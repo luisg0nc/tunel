@@ -55,7 +55,8 @@ The end line is `{ "ok": true, "result": Result }` or `{ "ok": false, "code": st
 | `cancelled` | the engine was sent a SIGTERM or SIGINT; `message` is "The solve was cancelled." and the exit code 143 |
 | `crash` | a program stopped with an error (its own words), the results cannot be read, or a fault of the engine's own |
 
-A SIGTERM or SIGINT ends every program at once, and the case is deleted.
+A SIGTERM or SIGINT ends every program at once, then the case is deleted, then the end line is said, all within about a
+second (more only while the disk deletes a large case). What a kill cuts short, the next solve takes away.
 
 ## The job
 
@@ -75,7 +76,8 @@ A SIGTERM or SIGINT ends every program at once, and the case is deleted.
   "reference": { "area_mm2": null, "length_mm": null },
   "threads": 8,
   "run_s": 14100,
-  "solver_dir": null
+  "solver_dir": null,
+  "work_dir": "/work/cache/tunel/solves"
 }
 ```
 
@@ -85,10 +87,15 @@ A SIGTERM or SIGINT ends every program at once, and the case is deleted.
   project's +Z, all in that frame. A unit vector may be off by 0.001. Straight on, `direction` is `ahead` turned round;
   with yaw or pitch the two differ.
 - `ground` is null for free air. `offset_mm` is the plane `p . up = offset`. Null puts it at the lowest point of the
-  items, less one of the finest cells, so that no item stands on it in a face. A ground over the lowest point of an item
-  is refused.
+  items, less one of the finest cells, so that no item stands on it in a face. A given offset closer than that to the
+  lowest point is put there too, and the result's `ground.offset_mm` says the one used. A ground over the lowest point
+  of an item is refused.
 - `mesh` is `quick`, `normal` or `fine`. `speed_ms`, `density`, `viscosity`, `run_s`, `area_mm2` and `length_mm` are over
   0. `threads` is a whole number of 1 or more. `solver_dir` is null or a folder.
+- `work_dir` is an absolute folder, which the toolkit names in its cache, and is made if it is not there. Each solve
+  makes its case in a new folder in it, `case-*`, and deletes it when it ends. At its start a solve deletes every
+  `case-*` there, which only a run that was killed leaves, since one solve runs at a time; it touches no other name
+  there, and follows no link.
 
 ## The result
 
@@ -114,7 +121,8 @@ A SIGTERM or SIGINT ends every program at once, and the case is deleted.
 - A solve stops once it has been settled for 50 iterations, and not before a fifth of its cap: 500 iterations for
   `quick`, 1500 for `normal`, 3000 for `fine`.
 - The forces are the means over the last fifth of the iterations. `drag_n` is along `direction`, `lift_n` along `up`
-  and `side_n` along `up x direction`. A coefficient is the force over `0.5 density speed² area`. `moment_nm` is about
+  and `side_n` along `up x direction`. With pitch, drag (along the air) and lift (along `up`) are not at right angles.
+  A coefficient is the force over `0.5 density speed² area`. `moment_nm` is about
   the middle of the items' box, on the ground where there is one. `centre_mm` is the point of the force's line nearest
   the item's middle, where an arrow may be drawn.
 - `reference`: the job's, or with `measured` the frontal area of the silhouette along `direction`, and the items'
@@ -128,8 +136,8 @@ A SIGTERM or SIGINT ends every program at once, and the case is deleted.
 ## The out folder
 
 What stays after a solve: `flow.glb`, `flow.refs.json`, `result.json` and `run.log` (its last 2000 lines). After a
-failure, `run.log` alone. The case, which can be gigabytes, is made in `out/case` and deleted when the solve ends,
-whatever the end.
+failure, `run.log` alone. The case, which can be gigabytes, is never in `out`: it is made in `work_dir` and deleted
+when the solve ends, whatever the end.
 
 `flow.glb` has one node to an item, named by its id: the item's skin as the mesher made it, millimetres, unlit, with
 vertex colours from `ramp` by pressure coefficient. `flow.refs.json` is `{"format":1,"nodes":{"<id>":"<id>"},"ranges":[]}`.
@@ -143,9 +151,11 @@ ground takes the free stream as it comes, in or out. The flow is steady and inco
 and Spalding's wall function. The air comes in with 1 % turbulence and an eddy viscosity of 10 times its own. A moving
 ground runs the way the thing travels, at the air's speed along that way.
 
+Every field's `boundaryField` begins with `#includeEtc "caseDicts/setConstraintTypes"`, as ESI's tutorials do, so that
+the patches the case never names (the processor patches of a run in parallel) take their type by their group.
+
 The mesher refines round each item's skin, with wall layers, and in a box over its wake, which leans the way the air
-goes with yaw or pitch. The background cell is the
-one that makes about 0.5 million cells for `quick`, 3 million for `normal` and 10 million for `fine` (`case.estimate`).
+goes with yaw or pitch. The background cell is the one that makes about 0.5 million cells for `quick`, 3 million for `normal` and 10 million for `fine` (`case.estimate`).
 With more than one thread the mesher and the solver run in parallel under `mpirun`, on at most as many processes as
 the computer has cores.
 

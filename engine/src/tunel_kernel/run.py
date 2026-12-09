@@ -20,8 +20,9 @@ from pathlib import Path
 NICE = 10
 #: `prctl`'s option that makes a process the reaper of what is orphaned below it.
 _SET_CHILD_SUBREAPER = 36
-#: How long the processes below the engine have to be gone once they were killed.
-GONE_S = 5.0
+#: How long the processes below the engine have to be gone once they were killed. A killed process goes at once, but
+#: for one held in the kernel (writing to a disk): a cancel does not wait long for it, since the host's own kill follows.
+GONE_S = 1.0
 
 
 class Cancelled(BaseException):

@@ -13,5 +13,6 @@
   "reference": { "area_mm2": null, "length_mm": null },
   "threads": 8,
   "run_s": 14100,
-  "solver_dir": null
+  "solver_dir": null,
+  "work_dir": "/work/cache/tunel/solves"
 }

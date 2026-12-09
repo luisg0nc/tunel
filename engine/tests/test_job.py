@@ -1,4 +1,5 @@
 import math
+from pathlib import Path
 
 import pytest
 
@@ -26,6 +27,7 @@ def test_a_job_reads(write_job):
     assert job.mesh == "quick"
     assert job.reference.area_mm2 is None and job.reference.length_mm is None
     assert (job.threads, job.run_s, job.solver_dir) == (2, 14100, None)
+    assert job.work_dir == Path("/work/cache/tunel/solves")
 
 
 def test_free_air_has_no_ground(write_job):
@@ -48,6 +50,7 @@ def test_the_matrix_is_row_major(write_job):
         (lambda job: job.pop("air"), "air"),
         (lambda job: job["air"].pop("viscosity"), "air.viscosity"),
         (lambda job: job.pop("threads"), "threads"),
+        (lambda job: job.pop("work_dir"), "work_dir"),
     ],
 )
 def test_a_missing_key_is_named(write_job, change, key):
@@ -80,6 +83,9 @@ def test_a_missing_key_is_named(write_job, change, key):
         ({"ground": {"offset_mm": "low", "moving": True}}, "ground.offset_mm"),
         ({"ground": {"offset_mm": None, "moving": 1}}, "ground.moving"),
         ({"solver_dir": ""}, "solver_dir"),
+        ({"work_dir": "cache/solves"}, "work_dir"),
+        ({"work_dir": ""}, "work_dir"),
+        ({"work_dir": None}, "work_dir"),
         ({"items": [{"id": "body", "step": "/abs/body.step", "matrix": [*IDENTITY[:15], 2]}]}, "items[0].matrix"),
     ],
 )

@@ -22,6 +22,7 @@ def a_job(**changes):
         "threads": 2,
         "run_s": 14100,
         "solver_dir": None,
+        "work_dir": "/work/cache/tunel/solves",
     }
     job = copy.deepcopy(job)
     job.update(copy.deepcopy(changes))

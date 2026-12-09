@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import sys
+import tempfile
 import time
 from collections import deque
 from pathlib import Path
@@ -24,8 +25,11 @@ LOG_LINES = 2000
 #: A stage line is sent at most this often, but for a new stage.
 EVERY_S = 0.5
 NO_SOLVER = (
-    "No install of OpenFOAM was found. Install OpenFOAM v2606 (openfoam.com/download), or say where it is with TUNEL_OPENFOAM."
+    "No install of OpenFOAM was found. Install OpenFOAM v2406 or newer (v2606 is the one checked) from "
+    "openfoam.com/download, or say where it is with TUNEL_OPENFOAM."
 )
+#: The start of the name of each case's folder in the job's `work_dir`. No other name there is the engine's.
+CASE_PREFIX = "case-"
 #: A line of checkMesh's that says the mesh cannot be solved on.
 _BROKEN = re.compile(r"^\s*\*\*\*.*negative", re.IGNORECASE)
 
@@ -103,6 +107,8 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
             raise run.TimedOut("the solve", job.run_s)
         return remaining
 
+    # One solve runs at a time: a case in the work folder now is one a run that was killed left.
+    sweep(job.work_dir)
     # Asked before anything is made: a computer with no solver is not made to wait for one.
     solver = flavour.find(job.solver_dir)
     if solver is None:
@@ -112,8 +118,8 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
 
     log = out / "run.log"
     log.write_text("")
-    work = out / "case"
-    shutil.rmtree(work, ignore_errors=True)
+    job.work_dir.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=CASE_PREFIX, dir=job.work_dir))
     tell = _Teller()
     try:
         tell(("surface", "Making the surface of each item", 0.0), now=True)
@@ -216,9 +222,24 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
         tell(("read", "Done", 1.0), now=True)
         return result
     finally:
-        # Before anything else: what the solver made is gigabytes.
+        # The programs are ended first, wherever the solve was left, so that none writes into the case as it goes. Then
+        # the case, which is gigabytes. What a kill cuts short here, the next solve's sweep takes away.
+        run.end_all()
         shutil.rmtree(work, ignore_errors=True)
         _keep_the_end(log)
+
+
+def sweep(folder: Path) -> None:
+    """Takes away every case left in `folder`: only names the engine gives, and a link as a link, never followed."""
+    if not folder.is_dir():
+        return
+    for entry in folder.iterdir():
+        if not entry.name.startswith(CASE_PREFIX):
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            entry.unlink(missing_ok=True)
 
 
 def _solve_op(args: list[str]) -> int:

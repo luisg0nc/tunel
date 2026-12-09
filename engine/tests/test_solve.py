@@ -130,10 +130,15 @@ def cubes(monkeypatch):
 
 
 def a_solve(tmp_path, write_job, solver_dir, **changes):
-    job = read(write_job(a_job(solver_dir=solver_dir, **changes)))
+    job = read(write_job(a_job(solver_dir=solver_dir, work_dir=str(tmp_path / "work"), **changes)))
     out = tmp_path / "out"
     out.mkdir()
     return job, out
+
+
+def cases_in(job):
+    """The cases left in the job's work folder."""
+    return sorted(p.name for p in job.work_dir.iterdir()) if job.work_dir.exists() else []
 
 
 def test_a_solve_ends_with_its_result_and_no_case(tmp_path, write_job, solver_dir, stand_in, cubes, capsys):
@@ -142,6 +147,7 @@ def test_a_solve_ends_with_its_result_and_no_case(tmp_path, write_job, solver_di
     result = engine.solve(job, out)
     check(result, ["body"])
     assert sorted(p.name for p in out.iterdir()) == ["flow.glb", "flow.refs.json", "result.json", "run.log"]
+    assert cases_in(job) == []
     assert json.loads((out / "result.json").read_text()) == result
     assert ran.ran == ["blockMesh", "surfaceFeatureExtract", "decomposePar", "snappyHexMesh", "checkMesh", "potentialFoam", "simpleFoam"]
 
@@ -185,7 +191,7 @@ def test_a_solve_that_diverges_stops_at_once_and_leaves_no_case(tmp_path, write_
         engine.solve(job, out)
     assert error.value.code == "diverged" and error.value.at == "solve"
     assert "iteration 30" in error.value.message and "nan" in error.value.message
-    assert sorted(p.name for p in out.iterdir()) == ["run.log"]
+    assert sorted(p.name for p in out.iterdir()) == ["run.log"] and cases_in(job) == []
 
 
 def test_a_cancel_ends_every_program_and_leaves_no_case(tmp_path, write_job, solver_dir, stand_in, cubes, monkeypatch):
@@ -200,7 +206,7 @@ def test_a_cancel_ends_every_program_and_leaves_no_case(tmp_path, write_job, sol
     job, out = a_solve(tmp_path, write_job, solver_dir)
     with pytest.raises(run.Cancelled):
         engine.solve(job, out)
-    assert sorted(p.name for p in out.iterdir()) == ["run.log"]
+    assert sorted(p.name for p in out.iterdir()) == ["run.log"] and cases_in(job) == []
 
 
 def test_a_fatal_error_is_a_crash_with_the_solver_s_words(tmp_path, write_job, solver_dir, stand_in, cubes):
@@ -210,7 +216,7 @@ def test_a_fatal_error_is_a_crash_with_the_solver_s_words(tmp_path, write_job, s
         engine.solve(job, out)
     assert (error.value.code, error.value.at) == ("crash", "start")
     assert error.value.message == "The solver stopped: Cannot find patchField entry for inlet"
-    assert sorted(p.name for p in out.iterdir()) == ["run.log"]
+    assert sorted(p.name for p in out.iterdir()) == ["run.log"] and cases_in(job) == []
 
 
 def test_an_open_surface_fails_before_any_program_runs(tmp_path, write_job, solver_dir, stand_in, monkeypatch):
@@ -223,7 +229,7 @@ def test_an_open_surface_fails_before_any_program_runs(tmp_path, write_job, solv
     with pytest.raises(EngineError) as error:
         engine.solve(job, out)
     assert error.value.code == "surface_open" and "lid" in error.value.message
-    assert ran.ran == [] and sorted(p.name for p in out.iterdir()) == ["run.log"]
+    assert ran.ran == [] and sorted(p.name for p in out.iterdir()) == ["run.log"] and cases_in(job) == []
 
 
 def test_two_items_that_overlap_fail_naming_both(tmp_path, write_job, solver_dir, stand_in, monkeypatch):
@@ -239,17 +245,20 @@ def test_two_items_that_overlap_fail_naming_both(tmp_path, write_job, solver_dir
 def test_no_solver_is_said_before_anything_is_made(tmp_path, write_job, monkeypatch, stand_in):
     stand_in()
     monkeypatch.setattr(flavour, "find", lambda _: None)
-    job = read(write_job(a_job()))
+    job = read(write_job(a_job(work_dir=str(tmp_path / "work"))))
+    out = tmp_path / "out"
+    out.mkdir()
     with pytest.raises(EngineError) as error:
-        engine.solve(job, tmp_path)
+        engine.solve(job, out)
     assert error.value.code == "no_solver" and "TUNEL_OPENFOAM" in error.value.message
-    assert list(tmp_path.glob("*.log")) == []
+    assert "v2406 or newer (v2606 is the one checked)" in error.value.message
+    assert list(out.iterdir()) == [] and cases_in(job) == []
 
 
 def test_the_foundation_s_is_said_not_run(tmp_path, write_job, stand_in):
     stand_in()
     folder = an_install(tmp_path / "f14", exports={"WM_PROJECT_VERSION": "14"})
-    job = read(write_job(a_job(solver_dir=str(folder))))
+    job = read(write_job(a_job(solver_dir=str(folder), work_dir=str(tmp_path / "work"))))
     with pytest.raises(EngineError) as error:
         engine.solve(job, tmp_path)
     assert error.value.code == "no_solver" and "Foundation" in error.value.message
@@ -278,3 +287,37 @@ def test_a_100_mm_cube_in_free_air_settles_near_its_drag(tmp_path, write_job):
     assert result["settled"] in ("settled", "nearly")
     assert 0.85 <= result["forces"]["total"]["cd"] <= 1.25
     assert abs(result["forces"]["total"]["cl"]) < 0.05 and abs(result["forces"]["total"]["cs"]) < 0.05
+
+
+def test_the_case_is_made_in_a_new_folder_of_the_work_folder(tmp_path, write_job, solver_dir, monkeypatch, cubes):
+    seen = []
+
+    def look(argv, *, cwd, **_):
+        seen.append(Path(cwd))
+        return 0
+
+    monkeypatch.setattr(run, "program", look)
+    job, out = a_solve(tmp_path, write_job, solver_dir)
+    with pytest.raises(EngineError):
+        engine.solve(job, out)
+    folder = seen[0]
+    assert folder.parent.parent == job.work_dir and folder.parent.name.startswith("case-")
+    assert not folder.is_relative_to(out) and cases_in(job) == []
+
+
+def test_a_solve_first_removes_the_cases_a_killed_run_left(tmp_path, write_job, solver_dir, stand_in, cubes):
+    stand_in()
+    job, out = a_solve(tmp_path, write_job, solver_dir)
+    work = job.work_dir
+    (work / "case-killed" / "case" / "processor0").mkdir(parents=True)
+    (work / "case-killed" / "case" / "processor0" / "U").write_text("x")
+    (work / "case-file").write_text("x")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "kept").write_text("x")
+    (work / "case-link").symlink_to(elsewhere)
+    (work / "notes.txt").write_text("not a case")
+    engine.solve(job, out)
+    assert cases_in(job) == ["notes.txt"]
+    # A link is taken away, never followed.
+    assert (elsewhere / "kept").exists()
