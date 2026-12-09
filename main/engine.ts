@@ -5,7 +5,7 @@
 
 import { createInterface } from 'node:readline'
 import type { Engine as Process, MainHost } from '@molda/sdk'
-import type { Result, Stage, Versions } from './protocol'
+import type { AnyResult, Result, Stage, Versions } from './protocol'
 
 const PROJECT = 'engine'
 const MODULE = 'tunel_kernel'
@@ -41,7 +41,8 @@ export interface Engine {
   ping(signal: AbortSignal): Promise<{ engine: string; version: string; protocol: number }>
   versions(signal: AbortSignal): Promise<Versions>
   /** Runs one solve; `onStage` hears each stage line. Rejects with `EngineFailed` (code, message, stage) on `{ ok: false }`. */
-  solve(job: string, out: string, onStage: (e: Stage) => void, signal: AbortSignal): Promise<Result>
+  /** A solve of either shape of job answers the result of its own: the caller names it, and checks `type`. */
+  solve<R extends AnyResult = Result>(job: string, out: string, onStage: (e: Stage) => void, signal: AbortSignal): Promise<R>
 }
 
 /**
@@ -156,7 +157,7 @@ export function engineOf(host: MainHost, standIn?: string, runMs = RUN_MS): Engi
     async versions(signal) {
       return (await run(['versions'], signal, (line) => line.ok === true)) as unknown as Versions
     },
-    async solve(job, out, onStage, signal) {
+    async solve<R extends AnyResult = Result>(job: string, out: string, onStage: (e: Stage) => void, signal: AbortSignal): Promise<R> {
       const end = await run(['solve', '--job', job, '--out', out], signal, (line) => line.ok === true, {
         limitMs: runMs,
         onLine: (line) => {
@@ -168,7 +169,7 @@ export function engineOf(host: MainHost, standIn?: string, runMs = RUN_MS): Engi
           }
         }
       })
-      return end.result as Result
+      return end.result as R
     }
   }
 }

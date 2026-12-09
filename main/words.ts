@@ -2,7 +2,7 @@
 
 import type { Vec3 } from '@molda/sdk'
 import type { Stand } from './frames'
-import type { Forces, Result, Settled } from './protocol'
+import type { Forces, OpeningResult, Result, Settled, ThroughResult } from './protocol'
 
 /** Three significant figures, with no trailing zeros. */
 export const figure = (n: number): string => String(Number(n.toPrecision(3)) + 0)
@@ -53,6 +53,7 @@ export const liftWords = (lift_n: number): { word: 'lift' | 'downforce'; n: numb
 export const FOR_COMPARING = 'Good for comparing, not for a final number.'
 
 type Trusted = Pick<Result, 'settled' | 'residuals' | 'drag_moved' | 'mesh'>
+type MeshTrusted = Pick<Result, 'residuals' | 'mesh'>
 
 const worstOf = (result: Pick<Result, 'residuals'>): number => Math.max(...Object.values(result.residuals))
 
@@ -70,7 +71,7 @@ export function wallWords({ layers_share, yplus }: Trusted['mesh']): string {
 }
 
 /** What the mesh was, and how close the solve came. */
-export function meshWords({ mesh, residuals }: Trusted): string {
+export function meshWords({ mesh, residuals }: MeshTrusted): string {
   return `Mesh ${mesh.name}: ${mesh.cells} cells, ${wallWords(mesh)}, worst residual ${figure(worstOf({ residuals }))}.`
 }
 
@@ -84,3 +85,36 @@ export function verdictOf(result: Pick<Result, 'settled' | 'wind' | 'mesh'> & { 
   const words = `${SETTLED[result.settled]}: drag ${figure(total.drag_n)} N, ${word} ${figure(n)} N at ${figure(kmh(result.wind.speed_ms))} km/h (${result.mesh.name}).`
   return result.mesh.name === 'quick' ? `${words} ${FOR_COMPARING}` : words
 }
+
+// ---- Air through a part. ----
+
+/** Under this Reynolds number at the inlet the flow is slow for the model that solves it. */
+export const SLOW_REYNOLDS = 4000
+
+/** How much of an opening may have air going the other way before it is said (a share of its area). */
+export const BACK_SHARE = 0.05
+
+const flowIn = (openings: Array<Pick<OpeningResult, 'kind' | 'flow_m3s'>>): number => openings.filter((one) => one.kind === 'inlet').reduce((sum, one) => sum + one.flow_m3s, 0)
+
+/** "Settled: 58.7 Pa lost at 11.8 l/s (quick). Good for comparing, not for a final number." */
+export function throughVerdictOf(result: Pick<ThroughResult, 'settled' | 'drop_pa' | 'openings' | 'mesh'>): string {
+  const words = `${SETTLED[result.settled]}: ${figure(result.drop_pa)} Pa lost at ${figure(flowIn(result.openings) * 1000)} l/s (${result.mesh.name}).`
+  return result.mesh.name === 'quick' ? `${words} ${FOR_COMPARING}` : words
+}
+
+/** What a through solve that did not settle says of its drop; null for one that did. */
+export function throughSettledWords(result: Pick<ThroughResult, 'settled' | 'residuals' | 'drop_moved'>): string | null {
+  if (result.settled === 'settled') return null
+  return `${SETTLED[result.settled]}: the pressure drop still moved by ${figure(result.drop_moved * 100)} percent over the last fifth of the run, and the worst residual was ${figure(worstOf(result))}. Do not take the drop as final.`
+}
+
+/** Why the drop may be too much at a slow flow; null from a Reynolds number of 4000. */
+export const slowFlowWords = (reynolds: number): string | null => (reynolds < SLOW_REYNOLDS ? 'Slow flow: solved as turbulent, the drop may be overstated.' : null)
+
+/** One line for each opening where air went the other way over more than 5 percent of its area. */
+export const backFlowWords = ({ openings }: Pick<ThroughResult, 'openings'>): string[] =>
+  openings.filter((one) => one.back_share > BACK_SHARE).map((one) => `Air went the wrong way over ${figure(one.back_share * 100)} percent of ${one.kind} "${one.name}".`)
+
+/** All of how far to trust a through result, in the order a person needs it. */
+export const throughTrustWords = (result: Pick<ThroughResult, 'settled' | 'residuals' | 'drop_moved' | 'mesh' | 'reynolds' | 'openings'>): string[] =>
+  [throughSettledWords(result), slowFlowWords(result.reynolds), ...backFlowWords(result), meshWords(result), ...(result.mesh.name === 'quick' ? [FOR_COMPARING] : [])].filter((one): one is string => one !== null)

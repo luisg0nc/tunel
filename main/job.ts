@@ -3,8 +3,8 @@
 
 import type { Frame } from '@molda/sdk'
 import { airDirection, groundOffset, inFrameOf, intoFirst, standOf, upIn } from './frames'
-import type { Job } from './protocol'
-import type { OutsideFlow } from './study'
+import type { Job, JobOpening, Matrix, ThroughJob } from './protocol'
+import type { OutsideFlow, ThroughFlow } from './study'
 
 /**
  * A build has 240 minutes (`limitMinutes`), and its solve is to end by this many seconds after the build began, so that
@@ -34,6 +34,25 @@ export function jobOf(flow: OutsideFlow, frames: Record<string, Frame>, steps: R
     air: { ...flow.air },
     mesh: flow.mesh,
     reference: { ...flow.reference },
+    threads,
+    run_s,
+    work_dir,
+    solver_dir: null
+  }
+}
+
+/** The 4 x 4 identity, row-major: a through study's one body is in its own frame. */
+export const IDENTITY: Matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+
+/** A through study as the engine's `job.json`: the one body's STEP file and the openings with their faces. Pure. */
+export function throughJobOf(flow: ThroughFlow, step: string, openings: JobOpening[], threads: number, run_s: number, work_dir: string): ThroughJob {
+  return {
+    protocol: 1,
+    type: 'through',
+    items: [{ id: flow.items[0]!, step, matrix: [...IDENTITY] }],
+    openings,
+    air: { ...flow.air },
+    mesh: flow.mesh,
     threads,
     run_s,
     work_dir,

@@ -2,7 +2,7 @@
 
 import type { Frame } from '@molda/sdk'
 import type { Stand } from './frames'
-import type { Forces, Result } from './protocol'
+import type { Forces, Result, ThroughResult } from './protocol'
 
 const forces = (drag_n: number, lift_n: number, centre_mm: [number, number, number]): Forces => ({
   drag_n,
@@ -51,3 +51,30 @@ export const FRAMES: Record<string, Frame> = {
 
 /** What the flow of `RESULT` went by besides the frames: the thing goes along +x, over a road at 40 mm under the origin. */
 export const STAND: Stand = { ahead: [1, 0, 0], yaw_deg: 0, pitch_deg: 0, air: [-1, 0, 0], ground_at: -40 }
+
+/** A result as the engine answers one for the duct of `THROUGH` in `testTorno.ts`: 6 m/s in at one end, two outlets at 0 Pa. */
+export const THROUGH_RESULT: ThroughResult = {
+  protocol: 1,
+  type: 'through',
+  settled: 'settled',
+  residuals: { p: 8e-5, U: 3e-5, k: 2e-5, omega: 1e-5 },
+  drop_moved: 0.004,
+  iterations: 412,
+  mesh: { name: 'normal', cells: 812_340, layers_share: 0.74, yplus: { min: 3, mean: 31, max: 120 } },
+  air: { n: [96, 48, 48], box_mm: { min: [-20, -20, -20], max: [420, 120, 120] }, speed_max_ms: 11.4, cp_min: -12, cp_max: 63.5, p_unit: 'Pa' },
+  lines: { count: 60, points: 9000 },
+  friction: { max_pa: 1.4 },
+  openings: [
+    { name: 'in', kind: 'inlet', area_mm2: 1963.5, flow_m3s: 0.01178, speed_ms: 6, pressure_pa: 41.2, total_pa: 63.2, back_share: 0 },
+    { name: 'left', kind: 'outlet', area_mm2: 1200, flow_m3s: 0.00613, speed_ms: 5.1, pressure_pa: 0, total_pa: 15.6, back_share: 0 },
+    { name: 'right', kind: 'outlet', area_mm2: 1100, flow_m3s: 0.00565, speed_ms: 5.1, pressure_pa: 0, total_pa: 15.9, back_share: 0.02 }
+  ],
+  drop_pa: 58.7,
+  split: { left: 0.52, right: 0.48 },
+  pressure: { min_pa: -12, max_pa: 63.5 },
+  speed_max_ms: 11.4,
+  reynolds: 20000,
+  ramp: ['#313695', '#74add1', '#e0f3f8', '#fdae61', '#d73027'],
+  seconds: { surface: 2, mesh: 60, solve: 120 },
+  versions: { solver: 'v2606', gmsh: '4.15.2' }
+}

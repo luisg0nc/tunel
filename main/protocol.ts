@@ -16,6 +16,7 @@ export interface JobItem {
 
 export type MeshName = 'quick' | 'normal' | 'fine'
 
+/** The job of an outside study. */
 export interface Job {
   protocol: 1
   type: 'outside'
@@ -39,6 +40,43 @@ export interface Job {
   /** null: the engine looks for the install itself. */
   solver_dir: string | null
 }
+
+/** One face of an opening as the job tells it: what torno says of the face, in millimetres in the part's frame. */
+export interface JobFace {
+  ref: string
+  area: number
+  centre: Vec3
+  /** The outward normal of a flat face; null for any other, which has its `box`. */
+  normal: Vec3 | null
+  box?: { min: Vec3; max: Vec3 }
+}
+
+export interface JobOpening {
+  name: string
+  kind: 'inlet' | 'outlet'
+  /** An inlet's speed, m/s. */
+  speed_ms: number | null
+  flow_m3s: number | null
+  /** An inlet's total pressure or an outlet's static pressure, gauge, Pa. */
+  pressure_pa: number | null
+  faces: JobFace[]
+}
+
+/** The job of a study of air through a part: one item, which is the air's own body, with the identity for a matrix. */
+export interface ThroughJob {
+  protocol: 1
+  type: 'through'
+  items: [JobItem]
+  openings: JobOpening[]
+  air: { density: number; viscosity: number }
+  mesh: MeshName
+  threads: number
+  run_s: number
+  work_dir: string
+  solver_dir: string | null
+}
+
+export type AnyJob = Job | ThroughJob
 
 export type Settled = 'settled' | 'nearly' | 'not settled'
 
@@ -100,6 +138,62 @@ export interface Result {
   versions: { solver: string; gmsh: string }
 }
 
+/** What a through solve found at one opening. `flow_m3s` is into the air at an inlet and out of it at an outlet. */
+export interface OpeningResult {
+  name: string
+  kind: 'inlet' | 'outlet'
+  area_mm2: number
+  flow_m3s: number
+  speed_ms: number
+  /** The static pressure, Pa gauge. */
+  pressure_pa: number
+  total_pa: number
+  /** The share of the opening's area where the air goes the other way. */
+  back_share: number
+}
+
+/**
+ * `air.bin`'s box of a through study: as an outside one's, with the second channel in pascals, over `cp_min` to `cp_max`
+ * (`p_min` and `p_max` are taken as those two, where a result names them so).
+ */
+export interface ThroughAirInfo extends AirInfo {
+  p_unit?: 'Pa'
+  p_min?: number
+  p_max?: number
+}
+
+/** What a solve of air through a part found, as its `result.json` and its end line say it. */
+export interface ThroughResult {
+  protocol: 1
+  type: 'through'
+  settled: Settled
+  residuals: Record<string, number>
+  /** The spread of the pressure drop over the last fifth of the run, over its mean. */
+  drop_moved: number
+  iterations: number
+  mesh: Result['mesh']
+  air: ThroughAirInfo
+  lines: { count: number; points: number }
+  friction: { max_pa: number }
+  openings: OpeningResult[]
+  /** The inlets' flow-weighted total pressure less the outlets', Pa. */
+  drop_pa: number
+  /** Each outlet's share of what leaves, by its name. */
+  split: Record<string, number>
+  pressure: { min_pa: number; max_pa: number }
+  speed_max_ms: number
+  reynolds: number
+  /** Colours from the lowest pressure to the highest. */
+  ramp: string[]
+  seconds: Record<string, number>
+  versions: { solver: string; gmsh: string }
+}
+
+export type AnyResult = Result | ThroughResult
+
+/** The pressure range `air.bin`'s second channel stands for: `cp_min` and `cp_max`, or `p_min` and `p_max` where those are said. */
+export const airPressure = (air: ThroughAirInfo): { min: number; max: number } => ({ min: air.p_min ?? air.cp_min, max: air.p_max ?? air.cp_max })
+
 /** The solver the engine found, as `versions` says it. With `found` false there is no other key. */
 export type Solver =
   | { found: false }
@@ -121,7 +215,7 @@ export interface Stage {
 }
 
 /** The codes an engine's refusal has. */
-export const ENGINE_CODES = ['job', 'surface_open', 'overlap', 'no_solver', 'mesh', 'diverged', 'timeout', 'mach', 'crash'] as const
+export const ENGINE_CODES = ['job', 'surface_open', 'overlap', 'no_solver', 'mesh', 'diverged', 'timeout', 'mach', 'crash', 'openings', 'inside'] as const
 
 /** A result of slice 2, with the air's three keys: the files `friction.glb`, `lines.glb`, `probe.bin` and `air.bin` are its. */
 export type WithAir = Result & { friction: { max_pa: number }; air: AirInfo; lines: { count: number; points: number } }

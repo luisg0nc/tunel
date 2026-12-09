@@ -2,31 +2,15 @@
 // find each opening among the body's triangles. A flat face is told by its area, centre and outward normal; any other by
 // its area, centre and box, with no normal. The job gets nothing else of a face: the engine matches by those.
 
-import type { ProjectRef, Ref, Vec3 } from '@molda/sdk'
+import type { ProjectRef, Ref } from '@molda/sdk'
+import type { JobFace, JobOpening } from './protocol'
 import type { Opening, ThroughFlow } from './study'
 import type { TornoApi } from './torno'
 
 /** How long tunel waits for each thing it asks torno that takes a signal. */
 export const TORNO_MS = 60_000
 
-/** An opening's face in the job: millimetres in the part's frame. `box` is given where `normal` is null. */
-export interface JobFace {
-  /** The face on the build that is solved, which is not always the ref the study names (`refs.ts`). */
-  ref: Ref
-  area: number
-  centre: Vec3
-  normal: Vec3 | null
-  box?: { min: Vec3; max: Vec3 }
-}
-
-export interface JobOpening {
-  name: string
-  kind: 'inlet' | 'outlet'
-  speed_ms: number | null
-  flow_m3s: number | null
-  pressure_pa: number | null
-  faces: JobFace[]
-}
+export type { JobFace, JobOpening }
 
 /**
  * The job's openings, each with its faces by their refs on `build`. `carried` says where each face of flow.json is on

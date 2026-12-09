@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import type { BuildRecord, Frame, ItemInfo, ProjectRef, Vec3 } from '@molda/sdk'
 import type { TunelCtx } from './context'
 import { type Stand, standsApart } from './frames'
-import type { Forces, Result } from './protocol'
+import type { JobOpening } from './faces'
+import type { Forces, OpeningResult, Result, ThroughResult } from './protocol'
 
 /** More records than the app keeps of an item, so that all of them are asked for. */
 export const ALL_RECORDS = 1000
@@ -123,6 +124,123 @@ export async function resultIn(out: string | null): Promise<Result | null> {
   try {
     const result: unknown = JSON.parse(await readFile(join(out, 'result.json'), 'utf8'))
     return isResult(result) && Array.isArray((result as Result).ramp) ? (result as Result) : null
+  } catch {
+    return null
+  }
+}
+
+// ---- Air through a part. ----
+
+/** What marks a record's `data` as a through study's: an outside study's has no `type`. */
+export const THROUGH_ID = 'through'
+
+/** A through result as a record keeps it: the colours are in the scene's legend. */
+export type KeptThrough = Omit<ThroughResult, 'ramp'>
+
+/** Where an opening is, in the part's frame, as the faces torno told for the build that was solved: for the layer's arrows. */
+export interface OpeningPlace {
+  name: string
+  kind: 'inlet' | 'outlet'
+  area_mm2: number
+  /** The middle of its faces, weighted by their area, mm. */
+  centre: Vec3
+  /** The way its flat faces face, out of the part, or null where a face is not flat or the faces face apart. */
+  normal: Vec3 | null
+}
+
+export interface SolvedThrough {
+  type: typeof THROUGH_ID
+  result: KeptThrough
+  /** The build of the part that was solved, by id. */
+  parts: Record<string, number>
+  places: OpeningPlace[]
+}
+
+/** Where an opening of the job is: the area-weighted middle of its faces, and their normal where all are flat and agree. */
+export function placeOf(opening: JobOpening): OpeningPlace {
+  const area = opening.faces.reduce((sum, face) => sum + face.area, 0)
+  const centre = [0, 1, 2].map((k) => opening.faces.reduce((sum, face) => sum + face.centre[k]! * face.area, 0) / area + 0) as Vec3
+  let normal: Vec3 | null = null
+  if (opening.faces.every((face) => face.normal !== null)) {
+    const sum = [0, 1, 2].map((k) => opening.faces.reduce((total, face) => total + face.normal![k]! * face.area, 0))
+    const length = Math.hypot(...sum)
+    // Faces that face apart have no one way: under half of the area's worth is none.
+    if (length >= 0.5 * area) normal = sum.map((n) => n / length + 0) as Vec3
+  }
+  return { name: opening.name, kind: opening.kind, area_mm2: area, centre, normal }
+}
+
+/** What the build keeps in its record. It is small: a handful of openings. */
+export function dataThrough(result: ThroughResult, parts: Record<string, number>, places: OpeningPlace[]): SolvedThrough {
+  const { ramp: _ramp, ...kept } = result
+  return { type: THROUGH_ID, result: kept, parts, places }
+}
+
+const isOpeningResult = (value: unknown): value is OpeningResult => {
+  const one = value as Partial<OpeningResult> | null | undefined
+  return (
+    typeof one?.name === 'string' &&
+    (one.kind === 'inlet' || one.kind === 'outlet') &&
+    isNumber(one.area_mm2) &&
+    isNumber(one.flow_m3s) &&
+    isNumber(one.speed_ms) &&
+    isNumber(one.pressure_pa) &&
+    isNumber(one.total_pa) &&
+    isNumber(one.back_share)
+  )
+}
+
+function isThroughResult(value: unknown): value is KeptThrough {
+  const result = value as Partial<KeptThrough> | null | undefined
+  const air = result?.air
+  return (
+    result?.type === THROUGH_ID &&
+    typeof result.settled === 'string' &&
+    isNumber(result.drop_moved) &&
+    isNumber(result.drop_pa) &&
+    isNumber(result.reynolds) &&
+    isNumber(result.speed_max_ms) &&
+    isNumber(result.pressure?.min_pa) &&
+    isNumber(result.pressure?.max_pa) &&
+    Array.isArray(result.openings) &&
+    result.openings.every(isOpeningResult) &&
+    typeof result.split === 'object' &&
+    result.split !== null &&
+    Object.values(result.split).every(isNumber) &&
+    typeof result.residuals === 'object' &&
+    result.residuals !== null &&
+    isNumber(result.mesh?.cells) &&
+    typeof result.mesh.name === 'string' &&
+    (result.mesh.layers_share === null || isNumber(result.mesh.layers_share)) &&
+    (result.mesh.yplus === null || (typeof result.mesh.yplus === 'object' && isNumber(result.mesh.yplus.min) && isNumber(result.mesh.yplus.max))) &&
+    isNumber(result.friction?.max_pa) &&
+    Array.isArray(air?.n) &&
+    air.n.length === 3 &&
+    air.n.every(isCount) &&
+    isVec3(air.box_mm?.min) &&
+    isVec3(air.box_mm?.max) &&
+    isNumber(air.speed_max_ms) &&
+    isNumber(air.cp_min) &&
+    isNumber(air.cp_max) &&
+    isNumber(result.lines?.count) &&
+    isNumber(result.lines?.points)
+  )
+}
+
+export function throughOf(record: BuildRecord | undefined): SolvedThrough | null {
+  const data = record?.data as Partial<SolvedThrough> | undefined
+  if (data?.type !== THROUGH_ID || !isThroughResult(data.result) || !data.parts || !Array.isArray(data.places)) return null
+  if (!Object.values(data.parts).every(isNumber)) return null
+  const placed = data.places.every((one) => typeof one?.name === 'string' && (one.kind === 'inlet' || one.kind === 'outlet') && isNumber(one.area_mm2) && isVec3(one.centre) && (one.normal === null || isVec3(one.normal)))
+  return placed ? { type: THROUGH_ID, result: data.result, parts: data.parts, places: data.places } : null
+}
+
+/** `result.json` of a through build's folder, whole, the colours' ramp included; null when it is not there or is no result. */
+export async function throughResultIn(out: string | null): Promise<ThroughResult | null> {
+  if (out === null) return null
+  try {
+    const result: unknown = JSON.parse(await readFile(join(out, 'result.json'), 'utf8'))
+    return isThroughResult(result) && Array.isArray((result as ThroughResult).ramp) ? (result as ThroughResult) : null
   } catch {
     return null
   }
