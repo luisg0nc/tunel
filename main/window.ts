@@ -21,6 +21,10 @@ export interface FlowShown {
     result: Solved['result']
     /** The build of each item that was solved. */
     parts: Solved['parts']
+    /** Where each item stood, the first's first: what the result's directions and points are in. */
+    frames: Solved['frames']
+    /** What the study asked of the wind and the ground, in the project's frame. */
+    stand: Solved['stand']
     /** How many items' forces the record left out. */
     dropped: number
     /** How far to trust it: one sentence each. */
@@ -47,6 +51,8 @@ export function told(ctx: TunelCtx, project: ProjectRef, study: string, build: n
       verdict: verdictOf(solved.result),
       result: solved.result,
       parts: solved.parts,
+      frames: solved.frames,
+      stand: solved.stand,
       dropped: solved.dropped ?? 0,
       trust: trustWords(solved.result),
       newest

@@ -6,7 +6,7 @@
 import type { UiHost, ViewContext } from '@molda/sdk/ui'
 import type { Forces } from '../main/protocol'
 import type { FlowShown } from '../main/window'
-import { figure, kmh, liftWords, wayWords } from '../main/words'
+import { aheadWords, figure, groundWords, kmh, liftWords, SIDE_WORDS, signed } from '../main/words'
 
 const CSS = `
 .tunel-result {
@@ -70,22 +70,23 @@ const CSS = `
 
 type Drawn = NonNullable<FlowShown['drawn']>
 
-const HEAD = ['', 'Drag', 'Lift or downforce', 'Side', 'Cd', 'Cl']
+const HEAD = ['', 'Drag', 'Lift or downforce', `Side (${SIDE_WORDS})`, 'Cd', 'Cl']
 
 /** One row of the forces table. */
 function rowOf(name: string, f: Forces): string[] {
   const { word, n } = liftWords(f.lift_n)
-  return [name, `${figure(f.drag_n)} N`, `${word} ${figure(n)} N`, `${figure(Math.abs(f.side_n))} N`, figure(f.cd), figure(f.cl)]
+  return [name, `${figure(f.drag_n)} N`, `${word} ${figure(n)} N`, `${signed(f.side_n)} N`, figure(f.cd), figure(f.cl)]
 }
 
 /** The conditions the study was solved in, as "name" and "value". */
-function conditions({ result }: Drawn): Array<[string, string]> {
+function conditions({ result, stand }: Drawn): Array<[string, string]> {
   const { wind, ground, reference } = result
-  const ahead = wind.direction.map((n) => -n + 0) as typeof wind.direction
+  // The way the thing goes and the ground are the study's, in the project's frame: what the engine answers of them is
+  // in the first item's frame, which is turned and lifted as that item is.
   return [
     ['Wind', `${figure(kmh(wind.speed_ms))} km/h (${figure(wind.speed_ms)} m/s)`],
-    ['Ahead', wayWords(ahead)],
-    ['Ground', ground === null ? 'none, free air' : `at ${figure(ground.offset_mm)} mm along up, ${ground.moving ? 'moving with the air' : 'standing still'}`],
+    ['Ahead', aheadWords(stand)],
+    ['Ground', groundWords(ground, stand)],
     ['Reference', `${figure(reference.area_mm2 / 1e6)} m2 of frontal area (${reference.measured ? 'measured' : 'from flow.json'}), ${figure(reference.length_mm)} mm long`]
   ]
 }

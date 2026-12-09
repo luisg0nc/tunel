@@ -39,7 +39,7 @@ const isFrame = (value: unknown): value is Frame => {
 
 const isStand = (value: unknown): value is Stand => {
   const stand = value as Partial<Stand> | null | undefined
-  return isVec3(stand?.ahead) && isVec3(stand?.air) && (stand?.ground_at === null || isNumber(stand?.ground_at))
+  return isVec3(stand?.ahead) && isVec3(stand?.air) && isNumber(stand?.yaw_deg) && isNumber(stand?.pitch_deg) && (stand?.ground_at === null || isNumber(stand?.ground_at))
 }
 
 function isForces(value: unknown): value is Forces {

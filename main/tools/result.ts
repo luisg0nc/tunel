@@ -1,20 +1,23 @@
 // `tunel_result`: what a study's newest good build found, in lines: whether it is of the project as it is, the
 // conditions, the forces on each item and in all, how well it settled and what it was solved on.
 
-import type { ProjectRef, ToolDef, ToolReply } from '@molda/sdk'
+import type { Frame, ProjectRef, ToolDef, ToolReply } from '@molda/sdk'
 import { z } from 'zod'
 import type { TunelCtx } from '../context'
+import { pointInProject } from '../frames'
 import { buildsOf, outOfDate, solvedOf, studiesOf } from '../solved'
 import type { Forces } from '../protocol'
-import { figure, kmh, liftWords, SETTLED, wallWords, wayWords } from '../words'
+import { aheadWords, figure, groundWords, kmh, liftWords, SETTLED, SIDE_WORDS, signed, wallWords, wayWords } from '../words'
 
 const input = { study: z.string().max(40).describe('The id of the study.') }
 
 const refused = (text: string): ToolReply => ({ refused: true, text })
 
-function forceWords(name: string, f: Forces): string {
+/** `first` is the first item's frame as it was solved: the engine's centre of a force is in that item's frame. */
+function forceWords(name: string, f: Forces, first: Frame): string {
   const { word, n } = liftWords(f.lift_n)
-  return `${name}: drag ${figure(f.drag_n)} N (cd ${figure(f.cd)}), ${word} ${figure(n)} N (cl ${figure(f.cl)}), side ${figure(f.side_n)} N, acts at (${f.centre_mm.map((v) => figure(v)).join(', ')}) mm`
+  const at = pointInProject(first, f.centre_mm)
+  return `${name}: drag ${figure(f.drag_n)} N (cd ${figure(f.cd)}), ${word} ${figure(n)} N (cl ${figure(f.cl)}), side ${signed(f.side_n)} N, acts at (${at.map((v) => figure(v)).join(', ')}) mm`
 }
 
 async function result(ctx: TunelCtx, project: ProjectRef, id: string): Promise<ToolReply> {
@@ -27,6 +30,8 @@ async function result(ctx: TunelCtx, project: ProjectRef, id: string): Promise<T
   if (!solved) return refused(`What ${id} #${good.number} solved cannot be read.`)
 
   const { result: r, parts, dropped } = solved
+  // The first item's frame, as it was solved: what the engine's points are in. A record that kept none has none to turn by.
+  const first = Object.values(solved.frames)[0] ?? { position: [0, 0, 0], rotation: [0, 0, 0] }
   const old = outOfDate(ctx, project, id, solved)
   const built = Object.entries(parts).map(([item, build]) => `${item} #${build}`).join(', ')
   const lines = [
@@ -34,10 +39,11 @@ async function result(ctx: TunelCtx, project: ProjectRef, id: string): Promise<T
     `${id} #${good.number} solved ${built}.`,
     old === null ? 'It is of the project as it is.' : `It is out of date: ${old}. Ask the person before building it again, unless it is a quick study.`,
     `${SETTLED[r.settled]}: the residuals ended at ${Object.entries(r.residuals).map(([k, v]) => `${k} ${figure(v)}`).join(', ')}, and the drag moved ${figure(r.drag_moved * 100)} percent over the last fifth of the ${r.iterations} iterations.`,
-    `Wind ${figure(r.wind.speed_ms)} m/s (${figure(kmh(r.wind.speed_ms))} km/h), the air moves along ${wayWords(r.wind.direction)}. ${r.ground ? `Ground at ${figure(r.ground.offset_mm)} mm along up, ${r.ground.moving ? 'moving with the air' : 'still'}.` : 'Free air, no ground.'}`,
+    `Wind ${figure(r.wind.speed_ms)} m/s (${figure(kmh(r.wind.speed_ms))} km/h). The thing travels along ${aheadWords(solved.stand)}, and the air moves along ${wayWords(solved.stand.air)}, in the project's frame. Ground: ${groundWords(r.ground, solved.stand)}.`,
     `Reference: ${figure(r.reference.area_mm2)} mm2 of frontal area (${r.reference.measured ? 'measured' : 'given'}), ${figure(r.reference.length_mm)} mm long.`,
-    forceWords('Total', r.forces.total),
-    ...Object.entries(r.forces.items).map(([item, f]) => forceWords(item, f)),
+    `Forces: drag is along the air, lift along up, and side is ${SIDE_WORDS}. Where a force acts is in the project's frame.`,
+    forceWords('Total', r.forces.total, first),
+    ...Object.entries(r.forces.items).map(([item, f]) => forceWords(item, f, first)),
     ...(dropped ? [`The forces of ${dropped} more items are not kept.`] : []),
     `Mesh ${r.mesh.name}: ${r.mesh.cells} cells, ${wallWords(r.mesh)}.`,
     `Pressure coefficient from ${figure(r.pressure.cp_min)} to ${figure(r.pressure.cp_max)}. Solver ${r.versions.solver}.`,

@@ -28,7 +28,7 @@ describe('the Result panel', () => {
     expect(rows(el)).toEqual([
       'Wind: 100 km/h (27.8 m/s)',
       'Ahead: +x',
-      'Ground: at -40 mm along up, moving with the air',
+      "Ground: at -40 mm along up, in the project's frame, moving with the air",
       'Reference: 1.85 m2 of frontal area (measured), 4200 mm long'
     ])
     expect(words(el)).toContain('Mesh normal: 3012340 cells, wall layers on 82 percent of the skin')
@@ -45,17 +45,45 @@ describe('the Result panel', () => {
   it('has a standing ground say so', async () => {
     const rig = uiRig()
     rig.shown = shown(3, {}, { ...KEPT_RESULT, ground: { offset_mm: 0, moving: false } })
-    expect(rows((await mounted(rig)).el)).toContain('Ground: at 0 mm along up, standing still')
+    expect(rows((await mounted(rig)).el)).toContain("Ground: at -40 mm along up, in the project's frame, standing still")
+  })
+
+  it('says a ground under the lowest point as that, whatever offset the engine saw from the first item', async () => {
+    const rig = uiRig()
+    rig.shown = shown(3, {}, { ...KEPT_RESULT, ground: { offset_mm: -540, moving: true } })
+    rig.shown.drawn!.stand = { ...rig.shown.drawn!.stand, ground_at: null }
+    const got = rows((await mounted(rig)).el)
+    expect(got).toContain('Ground: under the lowest point of the parts, moving with the air')
+    expect(got.join(' ')).not.toContain('540')
+  })
+
+  it("says the study's own ahead and ground when the first item is turned 90 degrees about z and lifted 500 mm, not what the engine saw", async () => {
+    const rig = uiRig()
+    // The engine answers in the first item's frame: the air along its -x, a ground 540 below it.
+    rig.shown = shown(3, {}, { ...KEPT_RESULT, wind: { speed_ms: 27.8, direction: [0, -1, 0] }, ground: { offset_mm: -540, moving: true } })
+    rig.shown.drawn!.frames = { body: { position: [0, 0, 500], rotation: [0, 0, 90] }, wing: { position: [0, 2100, 1100], rotation: [0, 0, 90] } }
+    rig.shown.drawn!.stand = { ahead: [1, 0, 0], yaw_deg: 10, pitch_deg: 0, air: [-0.985, -0.174, 0], ground_at: -40 }
+    const got = rows((await mounted(rig)).el)
+    expect(got).toContain('Ahead: +x, yaw 10 degrees')
+    expect(got).toContain("Ground: at -40 mm along up, in the project's frame, moving with the air")
+    expect(got.join(' ')).not.toMatch(/-y|540|\(0, 1/)
   })
 
   it('lists the drag, the lift or downforce and the side force of each item and of all, with the coefficients', async () => {
     const { el } = await mounted()
     expect(table(el)).toEqual([
-      ['', 'Drag', 'Lift or downforce', 'Side', 'Cd', 'Cl'],
-      ['body', '250 N', 'downforce 60 N', '0.4 N', '0.287', '-0.0687'],
-      ['wing', '60 N', 'downforce 28 N', '0.4 N', '0.0687', '-0.0321'],
-      ['All', '310 N', 'downforce 88 N', '0.4 N', '0.355', '-0.101']
+      ['', 'Drag', 'Lift or downforce', 'Side (positive to the right of the way of travel)', 'Cd', 'Cl'],
+      ['body', '250 N', 'downforce 60 N', '+0.4 N', '0.287', '-0.0687'],
+      ['wing', '60 N', 'downforce 28 N', '+0.4 N', '0.0687', '-0.0321'],
+      ['All', '310 N', 'downforce 88 N', '+0.4 N', '0.355', '-0.101']
     ])
+  })
+
+  it('shows the sign of a side force, so that the right and the left are told apart', async () => {
+    const rig = uiRig()
+    const total = { ...KEPT_RESULT.forces.total, side_n: -12.3 }
+    rig.shown = shown(3, {}, { ...KEPT_RESULT, forces: { ...KEPT_RESULT.forces, total } })
+    expect(table((await mounted(rig)).el).at(-1)![3]).toBe('-12.3 N')
   })
 
   it('says a lift is a lift', async () => {

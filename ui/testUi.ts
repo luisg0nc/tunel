@@ -4,7 +4,7 @@
 import type { BuildState } from '@molda/sdk'
 import type { Layer, LayerContext, UiHost, ViewContext } from '@molda/sdk/ui'
 import * as THREE from 'three'
-import { RESULT } from '../main/testResult'
+import { FRAMES, RESULT, STAND } from '../main/testResult'
 import type { FlowShown } from '../main/window'
 import type { KeptResult } from '../main/solved'
 import { trustWords, verdictOf } from '../main/words'
@@ -22,6 +22,8 @@ export const shown = (build = 3, more: Partial<FlowShown> = {}, result: KeptResu
     verdict: verdictOf(result),
     result,
     parts: { body: 12, wing: 7 },
+    frames: FRAMES,
+    stand: STAND,
     dropped: 0,
     trust: trustWords(result),
     newest: true

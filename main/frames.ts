@@ -105,15 +105,26 @@ export function framesDiffer(a: Record<string, Frame>, b: Record<string, Frame>)
  */
 export interface Stand {
   ahead: Vec3
+  /** The study's own turns of the air from `ahead`, in degrees: said beside it, never worked from. */
+  yaw_deg: number
+  pitch_deg: number
   air: Vec3
   ground_at: number | null
 }
 
 export const standOf = ({ wind, ground }: Pick<Flow, 'wind' | 'ground'>): Stand => ({
   ahead: wind.ahead,
+  yaw_deg: wind.yaw_deg,
+  pitch_deg: wind.pitch_deg,
   air: airDirection(wind),
   ground_at: ground !== null && ground.at !== 'lowest' ? ground.at : null
 })
+
+/** A point given in the first item's frame (as the engine's centres of force are), in the project's. Millimetres. */
+export function pointInProject(first: Frame, point: Vec3): Vec3 {
+  const [x, y, z] = apply(rotationOf(first), point)
+  return [x + first.position[0], y + first.position[1], z + first.position[2]]
+}
 
 /** The plane `p . up = offset` of a ground at a fixed height, in the first item's frame; null where it has none. */
 export const groundOffset = (stand: Stand, first: Frame): number | null => (stand.ground_at === null ? null : stand.ground_at - first.position[2])

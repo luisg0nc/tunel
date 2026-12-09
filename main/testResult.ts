@@ -44,4 +44,4 @@ export const FRAMES: Record<string, Frame> = {
 }
 
 /** What the flow of `RESULT` went by besides the frames: the thing goes along +x, over a road at 40 mm under the origin. */
-export const STAND: Stand = { ahead: [1, 0, 0], air: [-1, 0, 0], ground_at: -40 }
+export const STAND: Stand = { ahead: [1, 0, 0], yaw_deg: 0, pitch_deg: 0, air: [-1, 0, 0], ground_at: -40 }

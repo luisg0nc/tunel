@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RESULT } from './testResult'
-import { figure, kmh, liftWords, meshWords, sentence, settledWords, trustWords, verdictOf, wallWords, wayWords } from './words'
+import { aheadWords, figure, groundWords, kmh, liftWords, meshWords, SIDE_WORDS, sentence, settledWords, signed, trustWords, verdictOf, wallWords, wayWords } from './words'
 
 describe('the words of a number', () => {
   it('keeps three figures and no trailing zero', () => {
@@ -70,5 +70,35 @@ describe('how far to trust a result', () => {
     const loose = { ...RESULT, settled: 'not settled' as const, mesh: { ...RESULT.mesh, name: 'quick' as const } }
     expect(settledWords(loose)).toBe('Not settled: the drag still moved by 0.4 percent over the last fifth of the run, and the worst residual was 0.00008. Do not take the forces as final.')
     expect(trustWords(loose)).toEqual([settledWords(loose), meshWords(loose), 'Good for comparing, not for a final number.'])
+  })
+})
+
+describe('aheadWords', () => {
+  it('says the study\'s own ahead, and the turns beside it only where there are some', () => {
+    expect(aheadWords({ ahead: [1, 0, 0], yaw_deg: 0, pitch_deg: 0 })).toBe('+x')
+    expect(aheadWords({ ahead: [1, 0, 0], yaw_deg: 10, pitch_deg: 0 })).toBe('+x, yaw 10 degrees')
+    expect(aheadWords({ ahead: [0, -1, 0], yaw_deg: -5.25, pitch_deg: 3 })).toBe('-y, yaw -5.25 degrees, pitch 3 degrees')
+  })
+})
+
+describe('groundWords', () => {
+  it('says free air, the lowest point, and a height in the project\'s frame', () => {
+    expect(groundWords(null, { ground_at: null })).toBe('none, free air')
+    expect(groundWords({ offset_mm: 12, moving: true }, { ground_at: null })).toBe('under the lowest point of the parts, moving with the air')
+    expect(groundWords({ offset_mm: -540, moving: false }, { ground_at: -40 })).toBe("at -40 mm along up, in the project's frame, standing still")
+  })
+
+  it('never says the engine\'s offset, which is in the first item\'s frame', () => {
+    expect(groundWords({ offset_mm: -540, moving: true }, { ground_at: -40 })).not.toContain('540')
+  })
+})
+
+describe('signed', () => {
+  it('shows the sign of a force, and none for nothing', () => {
+    expect(signed(0.4)).toBe('+0.4')
+    expect(signed(-12.34)).toBe('-12.3')
+    expect(signed(0)).toBe('0')
+    expect(signed(-0.00001)).toBe('-0.00001')
+    expect(SIDE_WORDS).toBe('positive to the right of the way of travel')
   })
 })

@@ -1,6 +1,7 @@
 // How a study's numbers are said, which its verdict, its panel, its tools and its prompt say alike.
 
 import type { Vec3 } from '@molda/sdk'
+import type { Stand } from './frames'
 import type { Forces, Result, Settled } from './protocol'
 
 /** Three significant figures, with no trailing zeros. */
@@ -21,6 +22,28 @@ export function wayWords(way: Vec3): string {
   const rounded = way.map((n) => Number(n.toFixed(3)) + 0)
   const along = rounded.findIndex((n) => Math.abs(n) === 1)
   return along >= 0 && rounded.every((n, i) => i === along || n === 0) ? `${rounded[along]! > 0 ? '+' : '-'}${AXES[along]!}` : `(${rounded.join(', ')})`
+}
+
+/** A number with its sign said, so that a force to one side and to the other are told apart. */
+export const signed = (n: number): string => (Number(n.toPrecision(3)) === 0 ? '0' : `${n > 0 ? '+' : '-'}${figure(Math.abs(n))}`)
+
+/** The way a side force is signed, which the panel and the tool both say: it is along `up x the air`, to the right of the way of travel. */
+export const SIDE_WORDS = 'positive to the right of the way of travel'
+
+/**
+ * The way the thing travels, as the study says it and in the project's frame: its `ahead`, and its yaw and pitch said
+ * beside it where there are any ("+x, yaw 10 degrees, pitch -3 degrees").
+ */
+export function aheadWords({ ahead, yaw_deg, pitch_deg }: Pick<Stand, 'ahead' | 'yaw_deg' | 'pitch_deg'>): string {
+  const turns = [yaw_deg !== 0 ? `yaw ${figure(yaw_deg)} degrees` : '', pitch_deg !== 0 ? `pitch ${figure(pitch_deg)} degrees` : ''].filter(Boolean)
+  return [wayWords(ahead), ...turns].join(', ')
+}
+
+/** The ground as the study set it, not as the engine saw it from the first item: where it is, and whether it moves. */
+export function groundWords(ground: Result['ground'], { ground_at }: Pick<Stand, 'ground_at'>): string {
+  if (ground === null) return 'none, free air'
+  const where = ground_at === null ? 'under the lowest point of the parts' : `at ${figure(ground_at)} mm along up, in the project's frame`
+  return `${where}, ${ground.moving ? 'moving with the air' : 'standing still'}`
 }
 
 /** The force along up, with the word for its way: a lift that is negative is a downforce. */

@@ -1,6 +1,6 @@
 import type { Frame, Vec3 } from '@molda/sdk'
 import { describe, expect, it } from 'vitest'
-import { airDirection, framesDiffer, groundOffset, inFrameOf, intoFirst, matrixOf, multiply, standOf, type Stand, standsApart, upIn } from './frames'
+import { airDirection, framesDiffer, groundOffset, inFrameOf, intoFirst, matrixOf, multiply, pointInProject, standOf, type Stand, standsApart, upIn } from './frames'
 
 const close = (got: number[], want: number[], digits = 9): void => {
   expect(got).toHaveLength(want.length)
@@ -110,7 +110,7 @@ describe('framesDiffer', () => {
 })
 
 describe('standsApart', () => {
-  const stand: Stand = { ahead: [1, 0, 0], air: [-1, 0, 0], ground_at: null }
+  const stand: Stand = { ahead: [1, 0, 0], yaw_deg: 0, pitch_deg: 0, air: [-1, 0, 0], ground_at: null }
   const a = { body: frame([0, 0, 0]), wing: frame([100, 0, 20], [0, 0, 0]) }
   /** Every item moved by `by` and turned by `turn` degrees about z, as one thing. */
   const together = (by: Vec3, turn = 0): Record<string, Frame> => ({
@@ -156,7 +156,7 @@ describe('standOf', () => {
   const wind = { speed_ms: 27.8, ahead: [1, 0, 0] as Vec3, yaw_deg: 0, pitch_deg: 0 }
 
   it('keeps the way the thing goes, the way the air goes and the height of a fixed ground', () => {
-    expect(standOf({ wind, ground: { at: -40, moving: true } })).toEqual({ ahead: [1, 0, 0], air: [-1, 0, 0], ground_at: -40 })
+    expect(standOf({ wind, ground: { at: -40, moving: true } })).toEqual({ ahead: [1, 0, 0], yaw_deg: 0, pitch_deg: 0, air: [-1, 0, 0], ground_at: -40 })
   })
 
   it('has no height for the lowest point or for free air', () => {
@@ -173,7 +173,25 @@ describe('standOf', () => {
 
 describe('groundOffset', () => {
   it("is the fixed height less the first item's own, and none for another ground", () => {
-    expect(groundOffset({ ahead: [1, 0, 0], air: [-1, 0, 0], ground_at: -40 }, frame([0, 0, 250]))).toBe(-290)
-    expect(groundOffset({ ahead: [1, 0, 0], air: [-1, 0, 0], ground_at: null }, frame([0, 0, 250]))).toBeNull()
+    expect(groundOffset({ ahead: [1, 0, 0], yaw_deg: 0, pitch_deg: 0, air: [-1, 0, 0], ground_at: -40 }, frame([0, 0, 250]))).toBe(-290)
+    expect(groundOffset({ ahead: [1, 0, 0], yaw_deg: 0, pitch_deg: 0, air: [-1, 0, 0], ground_at: null }, frame([0, 0, 250]))).toBeNull()
+  })
+})
+
+describe('pointInProject', () => {
+  it('is the point itself for a first item at the origin, as the engine says it', () => {
+    close(pointInProject(frame([0, 0, 0]), [1800, 20, 300]), [1800, 20, 300])
+  })
+
+  it('turns a point of the first item by its frame and then moves it: 90 degrees about z and 500 up', () => {
+    close(pointInProject(frame([0, 0, 500], [0, 0, 90]), [1000, 0, 300]), [0, 1000, 800])
+    close(pointInProject(frame([100, -50, 500], [0, 0, 90]), [0, 200, 0]), [-100, -50, 500])
+  })
+
+  it('agrees with inFrameOf the other way: a direction turned into the frame and back is the same', () => {
+    const first = frame([7, 8, 9], [20, 30, 40])
+    const into = inFrameOf(first, [0.3, 0.4, 0.5])
+    const back = pointInProject(frame([0, 0, 0], first.rotation), into)
+    close(back, [0.3, 0.4, 0.5])
   })
 })
