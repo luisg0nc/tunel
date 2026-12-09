@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>tunel: a wind tunnel for MOLDA</title>
+<meta name="description" content="tunel is a toolkit for MOLDA. It puts parts made with torno in a wind tunnel, runs OpenFOAM on your computer and gives the drag, the lift and the side force on each part.">
+<meta property="og:title" content="tunel: a wind tunnel for MOLDA">
+<meta property="og:description" content="tunel is a toolkit for MOLDA. It puts parts made with torno in a wind tunnel, runs OpenFOAM on your computer and gives the drag, the lift and the side force on each part.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://tunel.luisg.me/">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="icons/tunel.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/bench.css">
+<link rel="stylesheet" href="css/toolkit.css">
+<script src="js/toolkit.js" defer></script>
+<script src="js/bench.js" defer></script>
+</head>
+<body id="top">
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="top">
+  <a class="brand" href="#top"><img src="icons/tunel.svg" alt="" width="32" height="32">tunel</a>
+  <nav aria-label="Site">
+    <a href="https://molda.luisg.me/tunel/">Manual</a>
+    <a href="https://molda.luisg.me/">MOLDA</a>
+    <a class="repo" href="https://github.com/luisg0nc/tunel">Source</a>
+    <a class="btn primary" href="https://molda.luisg.me/install/">Get MOLDA</a>
+  </nav>
+</header>
+
+<main id="main">
+<div class="bench">
+
+  <!-- The stage: empty in the file. With motion allowed on a wide window the script moves every piece here and the
+       scroll takes the tool apart and puts it back. Without it, each piece stands beside its words below. -->
+  <div class="stage" aria-hidden="true"><div class="world"><svg class="cables"></svg></div></div>
+
+  <section class="chap first" data-chap="0">
+    <div class="copy">
+      <h1>tunel puts your parts in a wind tunnel.</h1>
+      <p class="lede">A toolkit for MOLDA. Ask for a flow study and it runs OpenFOAM on your computer, then tells you the drag, the lift and the side force on each part.</p>
+      <p class="act"><a class="btn primary" href="https://molda.luisg.me/install/">Get MOLDA</a> <a class="btn" href="https://molda.luisg.me/tunel/">Read the manual</a></p>
+      <p class="fine">For Linux. Apache-2.0. Version 0.1.0, an early one.</p>
+    </div>
+    <p class="cue">Scroll, and the tool comes apart.</p>
+    <div class="slot">
+
+      <figure class="piece core moving" data-piece="tunnel" style="--w:440px">
+        <div class="phead"><span class="pname">Flow study</span><code>body-100</code></div>
+        <svg class="window" viewBox="0 0 400 170" role="img" aria-label="A drawing of air bending over a box the size of a car, on a road">
+          <rect class="glass" width="400" height="170" rx="12"/>
+          <g class="road"><rect class="belt" x="0" y="150" width="400" height="20"/><path class="ticks" d="M-20 170l10-20M0 170l10-20M20 170l10-20M40 170l10-20M60 170l10-20M80 170l10-20M100 170l10-20M120 170l10-20M140 170l10-20M160 170l10-20M180 170l10-20M200 170l10-20M220 170l10-20M240 170l10-20M260 170l10-20M280 170l10-20M300 170l10-20M320 170l10-20M340 170l10-20M360 170l10-20M380 170l10-20M400 170l10-20"/></g>
+          <g class="lines">
+            <path d="M-8 136L0 136L8 136L16 136L24 136L32 136L40 136L48 136L56 136L64 135.9L72 135.5L80 133.4L88 127.8L96 118.1L104 107.1L112 98.4L120 93.5L128 91.8L136 91.1L144 90.4L152 87.2L160 80.7L168 76.6L176 75L184 74.3L192 73.9L200 73.8L208 73.7L216 73.6L224 73.7L232 74.9L240 78.5L248 82.4L256 85.4L264 87.5L272 88.9L280 90.9L288 94.8L296 98.6L304 102.1L312 105.3L320 108.3L328 110.9L336 113.6L344 116.1L352 118.3L360 120.4L368 122.2L376 123.9L384 125.4L392 126.7L400 127.9L408 128.9"/>
+            <path d="M-8 125L0 125L8 125L16 125L24 125L32 125L40 125L48 125L56 125L64 125L72 124.7L80 123.5L88 119.6L96 111.9L104 102.4L112 94.4L120 89.9L128 88.2L136 87.5L144 86.9L152 83.9L160 77.6L168 73.7L176 72.2L184 71.5L192 71.2L200 71L208 70.9L216 70.9L224 71L232 72.1L240 75.6L248 79.3L256 82.2L264 84.1L272 85.5L280 87.4L288 91L296 94.6L304 97.8L312 100.8L320 103.4L328 105.8L336 108.1L344 110.2L352 112.2L360 113.8L368 115.3L376 116.7L384 117.8L392 118.8L400 119.7L408 120.4"/>
+            <path d="M-8 113L0 113L8 113L16 113L24 113L32 113L40 113L48 113L56 113L64 113L72 112.8L80 111.9L88 109.2L96 103.2L104 95.1L112 88L120 84L128 82.5L136 81.8L144 81.3L152 78.5L160 72.7L168 69L176 67.6L184 66.9L192 66.6L200 66.4L208 66.3L216 66.3L224 66.4L232 67.4L240 70.7L248 74.2L256 76.9L264 78.7L272 80L280 81.7L288 85L296 88.2L304 91.1L312 93.7L320 96L328 98.1L336 100L344 101.8L352 103.4L360 104.7L368 105.9L376 106.9L384 107.8L392 108.6L400 109.2L408 109.8"/>
+            <path d="M-8 100L0 100L8 100L16 100L24 100L32 100L40 100L48 100L56 100L64 100L72 99.8L80 99.2L88 97.1L96 92.3L104 85.6L112 79.5L120 75.9L128 74.6L136 74L144 73.5L152 71L160 65.7L168 62.3L176 61L184 60.4L192 60.1L200 59.9L208 59.8L216 59.8L224 59.9L232 60.8L240 63.9L248 67.1L256 69.5L264 71.2L272 72.3L280 73.9L288 76.8L296 79.7L304 82.2L312 84.4L320 86.4L328 88.1L336 89.7L344 91.2L352 92.5L360 93.6L368 94.5L376 95.3L384 96L392 96.6L400 97.1L408 97.6"/>
+            <path d="M-8 86L0 86L8 86L16 86L24 86L32 86L40 86L48 86L56 86L64 86L72 85.9L80 85.4L88 83.7L96 79.9L104 74.2L112 69L120 65.8L128 64.7L136 64.1L144 63.7L152 61.5L160 56.7L168 53.6L176 52.4L184 51.9L192 51.6L200 51.5L208 51.4L216 51.4L224 51.4L232 52.3L240 55.1L248 58L256 60.2L264 61.6L272 62.7L280 64.1L288 66.6L296 69.1L304 71.3L312 73.2L320 74.9L328 76.3L336 77.7L344 78.9L352 80L360 80.9L368 81.6L376 82.3L384 82.9L392 83.3L400 83.7L408 84.1"/>
+            <path d="M-8 70L0 70L8 70L16 70L24 70L32 70L40 70L48 70L56 70L64 70L72 69.9L80 69.5L88 68.2L96 65L104 60.3L112 55.8L120 53.1L128 52.1L136 51.6L144 51.2L152 49.3L160 45.1L168 42.3L176 41.2L184 40.7L192 40.5L200 40.4L208 40.3L216 40.3L224 40.4L232 41.1L240 43.6L248 46.2L256 48.1L264 49.4L272 50.3L280 51.6L288 53.8L296 55.9L304 57.8L312 59.5L320 60.9L328 62.1L336 63.2L344 64.2L352 65.1L360 65.8L368 66.5L376 67L384 67.5L392 67.9L400 68.2L408 68.5"/>
+            <path d="M-8 52L0 52L8 52L16 52L24 52L32 52L40 52L48 52L56 52L64 52L72 51.9L80 51.6L88 50.5L96 47.9L104 43.9L112 40.1L120 37.8L128 36.9L136 36.5L144 36.2L152 34.5L160 30.8L168 28.4L176 27.4L184 27L192 26.7L200 26.6L208 26.6L216 26.6L224 26.6L232 27.3L240 29.5L248 31.8L256 33.5L264 34.6L272 35.4L280 36.4L288 38.4L296 40.2L304 41.8L312 43.2L320 44.4L328 45.4L336 46.4L344 47.2L352 48L360 48.6L368 49.1L376 49.5L384 49.9L392 50.2L400 50.5L408 50.7"/>
+            <path d="M-8 32L0 32L8 32L16 32L24 32L32 32L40 32L48 32L56 32L64 32L72 31.9L80 31.7L88 30.7L96 28.6L104 25.2L112 22L120 19.9L128 19.2L136 18.9L144 18.6L152 17.1L160 13.9L168 11.7L176 10.9L184 10.5L192 10.3L200 10.2L208 10.2L216 10.1L224 10.2L232 10.8L240 12.7L248 14.7L256 16.2L264 17.2L272 17.9L280 18.8L288 20.5L296 22.1L304 23.4L312 24.6L320 25.6L328 26.5L336 27.3L344 28L352 28.6L360 29.1L368 29.6L376 30L384 30.3L392 30.5L400 30.8L408 31"/>
+            <path class="under" d="M-8 144H408"/>
+          </g>
+          <path class="car" d="M116 106H162V92H238V106H284V138H116Z"/>
+          <path class="force" d="M292 118H322V112L338 122L322 132V126H292Z"/>
+          <path class="wind" d="M10 18H34V12L48 21L34 30V24H10Z"/>
+        </svg>
+        <p class="verdict"><span class="lamp"></span><span data-verdict>Nearly settled. Cd 0.585 in 244 s.</span></p>
+      </figure>
+
+    </div>
+  </section>
+
+  <section class="chap" data-chap="1">
+    <div class="copy">
+      <h2>A study is a tunnel round your parts.</h2>
+      <p>A flow study takes 1 to 16 parts made with torno, as they stand in MOLDA's Assembly. Ask for one in the chat. Claude writes the study, and MOLDA asks you before it is made.</p>
+      <p class="fine">The study here is a box the size of a car: 4200 by 1750 mm, a cabin on top, 300 mm off the road.</p>
+    </div>
+    <div class="slot">
+      <figure class="piece" data-piece="part" style="--w:230px">
+        <div class="phead"><span class="pname">body</span><span class="chip"><img src="icons/torno.svg" alt="" width="18" height="18">torno part</span></div>
+        <svg class="art" viewBox="0 0 192 168" role="img" aria-label="A drawing of the box car: a long low box with a shorter box on top">
+          <path class="shadow" d="M59.5 59.3L183.2 130.7L131.7 160.5L8 89.1Z"/>
+          <path class="f-top" d="M59.5 21.9L183.2 93.3L131.7 123.1L8 51.7Z"/>
+          <path class="f-front" d="M183.2 120.5L131.7 150.3L131.7 123.1L183.2 93.3Z"/>
+          <path class="f-side" d="M8 78.9L131.7 150.3L131.7 123.1L8 51.7Z"/>
+          <path class="f-top" d="M90.4 31.3L146.4 63.6L100.8 89.9L44.8 57.6Z"/>
+          <path class="f-front" d="M146.4 75.5L100.8 101.8L100.8 89.9L146.4 63.6Z"/>
+          <path class="f-side" d="M44.8 69.5L100.8 101.8L100.8 89.9L44.8 57.6Z"/>
+        </svg>
+      </figure>
+    </div>
+  </section>
+
+  <section class="chap" data-chap="2">
+    <div class="copy">
+      <h2>Say where the air comes from.</h2>
+      <p>Give the speed, the way the thing travels, and a yaw or a pitch of up to 45 degrees. Put it in free air, or over a ground that stands still or moves with the air, as a road does under a car.</p>
+    </div>
+    <div class="slot">
+      <figure class="piece" data-piece="wind" style="--w:230px">
+        <div class="phead"><span class="pname">Wind</span></div>
+        <svg class="art dial" viewBox="0 0 200 112" role="img" aria-label="A dial for the yaw, from minus 45 to 45 degrees">
+          <path class="dial-face" d="M10 104A90 90 0 0 1 190 104Z"/>
+          <path class="dial-ticks" d="M47.7 51.7L37.8 41.8M48.6 42.7L43.4 36.6M54.1 38.5L49.5 31.9M63 39.9L56 27.8M66.2 31.5L62.8 24.2M72.6 28.8L69.9 21.3M80.8 32.5L77.2 19M86.1 25.2L84.7 17.3M93 24.3L92.3 16.3M100 30L100 16M107 24.3L107.7 16.3M113.9 25.2L115.3 17.3M119.2 32.5L122.8 19M127.4 28.8L130.1 21.3M133.8 31.5L137.2 24.2M137 39.9L144 27.8M145.9 38.5L150.5 31.9M151.4 42.7L156.6 36.6M152.3 51.7L162.2 41.8"/>
+          <g class="needle"><path d="M95 104L100 30L105 104Z"/></g>
+          <circle class="hub" cx="100" cy="104" r="9"/>
+          <text x="18" y="100" class="dial-label">&minus;45°</text><text x="182" y="100" class="dial-label" text-anchor="end">45°</text>
+        </svg>
+        <dl class="read">
+          <dt>Speed</dt><dd>27.8 m/s, 100 km/h</dd>
+          <dt>Ahead</dt><dd><code>+x</code></dd>
+          <dt>Yaw</dt><dd data-yaw>0°</dd>
+        </dl>
+      </figure>
+      <figure class="piece" data-piece="ground" style="--w:270px">
+        <div class="phead"><span class="pname">Ground</span></div>
+        <div class="seg" data-ground="2"><span>Free air</span><span>Still</span><span class="on">Moving</span></div>
+        <svg class="art belt-art" viewBox="0 0 240 24" aria-hidden="true">
+          <rect class="belt-bed" width="240" height="24" rx="12"/>
+          <g class="belt-teeth"><path d="M-24 24l12-24M-8 24l12-24M8 24l12-24M24 24l12-24M40 24l12-24M56 24l12-24M72 24l12-24M88 24l12-24M104 24l12-24M120 24l12-24M136 24l12-24M152 24l12-24M168 24l12-24M184 24l12-24M200 24l12-24M216 24l12-24M232 24l12-24M248 24l12-24"/></g>
+        </svg>
+      </figure>
+    </div>
+  </section>
+
+  <section class="chap" data-chap="3">
+    <div class="copy">
+      <h2>Read the forces.</h2>
+      <p>Saving the study starts the solve, and you can keep chatting while it runs. You get the drag, the lift or downforce and the side force, on each part and on all of them, with their coefficients.</p>
+      <p>The box car, on a moving road at 100 km/h, read a drag coefficient of 0.585 in 244 seconds on 16 cores.</p>
+      <p class="fine">Every number on this page is from tunel's first runs on a real OpenFOAM, on the quick mesh. The air is drawn, not solved.</p>
+    </div>
+    <div class="slot">
+      <figure class="piece" data-piece="forces" style="--w:270px">
+        <div class="phead"><span class="pname">Forces</span><span class="small">box car, 100 km/h</span></div>
+        <table class="tbl">
+          <tr><th scope="row"><svg class="glyph" viewBox="0 0 20 12" aria-hidden="true"><path d="M0 4H12V0L20 6L12 12V8H0Z"/></svg>Drag</th><td>Cd 0.585</td></tr>
+          <tr><th scope="row"><svg class="glyph" viewBox="0 0 20 12" aria-hidden="true"><path d="M8 0H12V6H16L10 12L4 6H8Z"/></svg>Lift</th><td>Cl &minus;0.068</td></tr>
+          <tr><th scope="row"><svg class="glyph" viewBox="0 0 20 12" aria-hidden="true"><circle cx="10" cy="6" r="3"/></svg>Side force</th><td>Cs 0.000</td></tr>
+        </table>
+        <p class="foot-line"><span class="lamp"></span>Nearly settled, 500 iterations. 244 s.</p>
+      </figure>
+    </div>
+  </section>
+
+  <section class="chap" data-chap="4">
+    <div class="copy">
+      <h2>See the air.</h2>
+      <p>The skin is coloured by pressure, or by friction. Draw up to 120 flow lines, cut a plane through the air, and hold the pointer over the skin to read the pressure and the shear under it.</p>
+      <p class="fine">At the front of a 100 mm cube, face on, the pressure coefficient read 1.09.</p>
+    </div>
+    <div class="slot">
+      <figure class="piece views-0" data-piece="views" style="--w:270px">
+        <div class="phead"><span class="pname">Views</span></div>
+        <div class="seg" data-view="0"><span class="on">Pressure</span><span>Friction</span><span>Flow lines</span></div>
+        <svg class="art cube" viewBox="0 0 240 160" role="img" aria-label="A drawing of a cube with its skin coloured by pressure, high where the air meets it">
+          <defs>
+            <radialGradient id="cp-front" cx="0.5" cy="0.55" r="0.62"><stop offset="0" stop-color="#C9472A"/><stop offset=".38" stop-color="#EBA540"/><stop offset=".8" stop-color="#EDE8DA"/><stop offset="1" stop-color="#A9C6DA"/></radialGradient>
+            <linearGradient id="cp-top" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#1F5F8B"/><stop offset=".45" stop-color="#7FAACB"/><stop offset="1" stop-color="#E4E6E0"/></linearGradient>
+            <linearGradient id="cp-side" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#2C6C98"/><stop offset=".5" stop-color="#8FB5D0"/><stop offset="1" stop-color="#E4E6E0"/></linearGradient>
+            <radialGradient id="tw-front" cx="0.5" cy="0.55" r="0.7"><stop offset="0" stop-color="#EEEDE6"/><stop offset=".7" stop-color="#9DB0BC"/><stop offset="1" stop-color="#4A5A64"/></radialGradient>
+            <linearGradient id="tw-top" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#3A4A54"/><stop offset=".4" stop-color="#8FA3AF"/><stop offset="1" stop-color="#E6E8E4"/></linearGradient>
+            <linearGradient id="tw-side" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#3F4F59"/><stop offset=".5" stop-color="#A2B3BD"/><stop offset="1" stop-color="#E6E8E4"/></linearGradient>
+          </defs>
+          <g class="v v-pressure">
+            <path fill="url(#cp-top)" d="M120 10L180.6 45L120 80L59.4 45Z"/>
+            <path fill="url(#cp-front)" d="M180.6 115L120 150L120 80L180.6 45Z"/>
+            <path fill="url(#cp-side)" d="M59.4 115L120 150L120 80L59.4 45Z"/>
+          </g>
+          <g class="v v-friction">
+            <path fill="url(#tw-top)" d="M120 10L180.6 45L120 80L59.4 45Z"/>
+            <path fill="url(#tw-front)" d="M180.6 115L120 150L120 80L180.6 45Z"/>
+            <path fill="url(#tw-side)" d="M59.4 115L120 150L120 80L59.4 45Z"/>
+          </g>
+          <g class="v v-lines">
+            <g class="flow">
+              <path d="M315.2 83.9L306.6 78.9L297.9 73.8L289.3 68.8L280.7 63.7L272.1 58.6L263.6 53.3L255.2 47.8L247 42.1L238.9 36.1L231 29.7L223.3 23L215.7 16.2L208.2 9.3L200.5 2.6L192.5 -3.6L184.2 -9.1L175.4 -13.9L166.2 -17.9L156.6 -21.4L146.9 -24.6L137.1 -27.7L127.5 -30.9L117.9 -34.4L108.6 -38.3L99.5 -42.4L90.5 -46.9L81.6 -51.5L72.9 -56.3L64.1 -61.2L55.4 -66.2L46.8 -71.2L38.1 -76.1L29.4 -81.1L20.8 -86.1"/>
+              <path d="M302.2 106.4L293.6 101.4L284.9 96.3L276.3 91.3L267.7 86.2L259.2 81L250.7 75.6L242.4 69.9L234.3 64L226.5 57.6L218.9 50.7L211.6 43.4L204.4 35.8L197.2 28.2L189.9 21L182.2 14.3L173.9 8.6L165.1 3.9L155.7 0.2L145.8 -2.7L135.7 -5.2L125.5 -7.6L115.5 -10.2L105.6 -13.1L96.1 -16.5L86.7 -20.4L77.7 -24.6L68.7 -29.2L59.9 -33.9L51.2 -38.8L42.5 -43.7L33.8 -48.6L25.1 -53.6L16.4 -58.6L7.8 -63.6"/>
+              <path d="M291.2 125.4L282.6 120.4L273.9 115.4L265.3 110.3L256.8 105.1L248.3 99.8L239.9 94.3L231.8 88.3L224 81.9L216.5 74.9L209.4 67.1L202.7 58.8L196.2 50.1L189.7 41.3L183 32.9L175.7 25.5L167.6 19.5L158.7 14.9L149 11.8L138.6 9.9L127.8 8.5L116.9 7.3L106.2 5.9L95.8 3.9L85.8 1.2L76.2 -2.2L66.9 -6.1L57.9 -10.4L49 -15L40.2 -19.8L31.5 -24.7L22.8 -29.6L14.1 -34.6L5.4 -39.6L-3.2 -44.6"/>
+              <path d="M243.2 208.6L234.5 203.6L225.9 198.6L217.2 193.7L208.4 188.9L199.6 184.2L190.6 179.7L181.4 175.7L171.9 172.1L162.1 169.1L151.8 166.9L141.2 165.2L130.4 163.9L119.6 162.7L109 161.1L98.9 158.5L89.7 154.5L81.3 149.1L73.7 142.2L66.8 134.1L60.3 125.5L53.8 116.7L47.2 108.1L40.2 100.1L32.9 92.8L25.2 86.2L17.2 80.1L8.9 74.4L0.5 69L-8 63.8L-16.6 58.7L-25.3 53.6L-33.9 48.6L-42.6 43.6L-51.2 38.6"/>
+              <path d="M232.2 227.6L223.5 222.6L214.9 217.7L206.2 212.7L197.5 207.8L188.7 203L179.8 198.4L170.8 194.1L161.5 190L152.1 186.4L142.3 183.3L132.4 180.6L122.2 178.2L112.1 175.8L102.1 173L92.5 169.7L83.4 165.4L74.9 160.1L67 153.8L59.5 146.7L52.3 139.2L45.2 131.6L37.9 124.2L30.4 117.1L22.7 110.5L14.7 104.4L6.5 98.6L-1.9 93.2L-10.4 87.9L-19 82.8L-27.6 77.7L-36.3 72.6L-44.9 67.6L-53.6 62.6L-62.2 57.6"/>
+              <path d="M219.2 250.1L210.6 245.1L201.9 240.2L193.2 235.2L184.5 230.3L175.7 225.4L166.9 220.7L158 216.2L148.9 211.9L139.7 207.9L130.2 204.3L120.6 201L110.9 197.8L101.1 194.7L91.5 191.4L82.1 187.6L73.2 183.1L64.6 177.9L56.5 171.9L48.7 165.4L41.1 158.6L33.6 151.7L25.9 144.9L18.1 138.4L10.2 132.3L2 126.4L-6.4 120.9L-14.8 115.5L-23.4 110.3L-32 105.2L-40.6 100.2L-49.3 95.2L-57.9 90.1L-66.6 85.1L-75.2 80.1"/>
+            </g>
+            <path class="grey-top" d="M120 10L180.6 45L120 80L59.4 45Z"/>
+            <path class="grey-front" d="M180.6 115L120 150L120 80L180.6 45Z"/>
+            <path class="grey-side" d="M59.4 115L120 150L120 80L59.4 45Z"/>
+          </g>
+          <g class="probe"><circle cx="150" cy="100" r="4"/><path d="M150 100L200 30"/><rect x="172" y="12" width="64" height="22" rx="11"/><text x="204" y="27" text-anchor="middle">Cp 1.09</text></g>
+          <path class="wind-in" d="M0 -3H16V-8L28 0L16 8V3H0Z" transform="translate(234 154) rotate(-150)"/>
+        </svg>
+        <div class="ramp" data-ramp="0"><span>&minus;1.34</span><i></i><span>1.09</span></div>
+      </figure>
+    </div>
+  </section>
+
+  <section class="chap" data-chap="5">
+    <div class="copy">
+      <h2>Send air through a part.</h2>
+      <p>Give tunel a duct or a manifold and name its inlets and outlets. It says how much pressure the air loses, how the flow splits between the outlets, and the speed and pressure at each opening.</p>
+      <p>A square duct 300 mm long, with air at 5 m/s, lost 4.52 Pa. A T split its flow 0.501 and 0.499.</p>
+    </div>
+    <div class="slot">
+      <figure class="piece" data-piece="through" style="--w:290px">
+        <div class="phead"><span class="pname">Air through a part</span></div>
+        <svg class="art tee" viewBox="0 0 260 132" role="img" aria-label="A drawing of a T: air comes in at the left and splits up and down">
+          <path class="duct" d="M8 50H136V8H176V124H136V82H8Z"/>
+          <g class="through-flow">
+            <path d="M8 66H140Q156 66 156 50V6"/>
+            <path d="M8 66H140Q156 66 156 82V126"/>
+          </g>
+          <text x="10" y="40" class="t-label">in, 5 m/s</text>
+          <text x="186" y="22" class="t-label">0.501</text>
+          <text x="186" y="120" class="t-label">0.499</text>
+        </svg>
+        <p class="foot-line">The duct: 4.52 Pa lost. Settled at 231 iterations.</p>
+      </figure>
+    </div>
+  </section>
+
+  <section class="chap" data-chap="6">
+    <div class="copy">
+      <h2>Hold it to the brief.</h2>
+      <p>A requirement in the project's brief can keep the drag, the downforce, the lift or the drag coefficient within a figure, or a pressure drop under one. tunel checks it after each good build.</p>
+      <p>A check never passes on a solve that did not settle. It says not checked, and why.</p>
+    </div>
+    <div class="slot">
+      <figure class="piece check" data-piece="check" style="--w:290px">
+        <div class="entry" data-state="passing">
+          <p class="on-what"><span class="lamp"></span>Requirement on <code>body-100</code></p>
+          <p class="said">Drag coefficient under 0.60</p>
+          <p class="verdict-line passing">Cd 0.585, under 0.60 (nearly settled)</p>
+          <p class="verdict-line unchecked" data-unchecked>Not checked: the solve has not settled</p>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <section class="chap" data-chap="7">
+    <div class="copy">
+      <h2>Compare two solves.</h2>
+      <p>Tick two builds of a study and MOLDA lists what changed, in tunel's words: the speed first, then the forces in all and on each part.</p>
+      <p>The same cube, turned 10 degrees into the wind, lost about a fifth of its drag and took a side force.</p>
+    </div>
+    <div class="slot">
+      <figure class="piece" data-piece="compare" style="--w:270px">
+        <div class="phead"><span class="pname">Compare</span><span class="small">100 mm cube, 20 m/s</span></div>
+        <table class="cmp">
+          <thead><tr><th></th><th scope="col">#1, yaw 0°</th><th scope="col">#2, yaw 10°</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Cd</th><td>1.21</td><td><b>0.98</b></td></tr>
+            <tr><th scope="row">Cs</th><td>0.00</td><td><b>&minus;0.26</b></td></tr>
+            <tr><th scope="row">Cl</th><td>0.00</td><td><b>&minus;0.02</b></td></tr>
+          </tbody>
+        </table>
+      </figure>
+    </div>
+  </section>
+
+  <section class="chap" data-chap="8">
+    <div class="copy">
+      <h2>Quick is for comparing.</h2>
+      <p>A quick mesh takes about 4 minutes on 16 cores. Its numbers are for comparing two designs run the same way, not for quoting.</p>
+      <p>Its drag reads high: a cube face on gave 1.21, against about 1.05 in the books. A short duct lost about a third more than the textbook estimate, which a flow still settling into the duct should.</p>
+      <p class="fine">The normal mesh should take about half an hour and the fine one hours. Neither has been run yet.</p>
+    </div>
+    <div class="slot">
+      <figure class="piece" data-piece="mesh" style="--w:290px">
+        <div class="knob-row">
+          <svg class="art knob" viewBox="0 0 90 90" aria-hidden="true">
+            <g class="knob-ticks"><rect x="43" y="4" width="4" height="9" rx="2" transform="rotate(-50 45 47)"/><rect x="43" y="4" width="4" height="9" rx="2"/><rect x="43" y="4" width="4" height="9" rx="2" transform="rotate(50 45 47)"/></g>
+            <circle class="knob-body" cx="45" cy="47" r="27"/>
+            <rect class="knob-mark" x="42" y="23" width="6" height="16" rx="3" style="transform: rotate(-50deg)"/>
+          </svg>
+          <p class="knob-says"><span class="pname">Mesh</span><br><span data-mesh-says>Set to quick</span></p>
+        </div>
+        <table class="opts">
+          <tr class="on"><th scope="row">quick</th><td>0.5 M cells</td><td>4 min</td></tr>
+          <tr><th scope="row">normal</th><td>3 M cells</td><td>half an hour, an estimate</td></tr>
+          <tr><th scope="row">fine</th><td>10 M cells</td><td>hours, an estimate</td></tr>
+        </table>
+        <p class="against-h">Read against the books</p>
+        <table class="against">
+          <tr><th scope="row">Cube, face on, Cd</th><td><span class="bar" style="--v:1.21;--of:1.4"><i></i></span>1.21</td><td><span class="bar book" style="--v:1.05;--of:1.4"><i></i></span>about 1.05</td></tr>
+          <tr><th scope="row">Short duct, drop</th><td><span class="bar" style="--v:1.33;--of:1.4"><i></i></span>1.32 to 1.34&times;</td><td><span class="bar book" style="--v:1;--of:1.4"><i></i></span>the estimate</td></tr>
+        </table>
+      </figure>
+    </div>
+  </section>
+
+  <section class="chap end" data-chap="9">
+    <div class="copy">
+      <h2>Plug it into MOLDA.</h2>
+      <p>tunel is one of MOLDA's toolkits. Add it in the Toolkits room, switch it on in a project, and ask.</p>
+      <ul class="needs">
+        <li><b>MOLDA</b>, on Linux.</li>
+        <li><b>torno</b>, switched on in the project, since a study is of torno parts.</li>
+        <li><b>OpenFOAM from ESI</b>, v2406 or later, which you install. tunel runs it and carries none of its code.</li>
+        <li><b>Time and cores.</b> A study uses one process per physical core, and a quick one takes minutes.</li>
+      </ul>
+      <p class="fine">It does not model wheels that turn, fans, heat, flow that changes with time, or air past Mach 0.3.</p>
+      <p class="act"><a class="btn primary" href="https://molda.luisg.me/install/">Get MOLDA</a> <a class="btn" href="https://molda.luisg.me/tunel/">Read the manual</a> <a class="btn" href="https://github.com/luisg0nc/tunel">See the source</a></p>
+    </div>
+    <div class="slot">
+      <figure class="piece socket" data-piece="molda" style="--w:260px">
+        <span class="molda-word">MOLDA</span>
+        <span class="jack" aria-hidden="true"><i></i></span>
+      </figure>
+    </div>
+  </section>
+
+</div>
+
+<!-- kin -->
+<section class="kin" aria-labelledby="kin-h">
+  <h2 id="kin-h">One bench, four toolkits.</h2>
+  <p>Each of MOLDA's toolkits has a page like this one. They keep MOLDA's ground and type, and each brings one colour and one drawn line of its own.</p>
+  <ul class="kin-row">
+    <li><a class="kin-tile" href="https://torno.luisg.me/" style="--tk:#1D46B8">
+      <svg viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" rx="16"/><g class="motif"><path d="M14 64H40V44H66V30H118V44H146"/><path d="M14 72H44V52H70V38H114V52H146"/><path d="M14 80H48V60H74V46H110V60H146"/></g></svg>
+      <b>torno</b><span>Parts, written in Python.</span><small>torno.luisg.me</small></a></li>
+    <li><a class="kin-tile" href="https://pino.luisg.me/" style="--tk:#17663A">
+      <svg viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" rx="16"/><g class="motif"><path d="M12 22H60L84 46H148"/><path d="M12 40H50L74 64H148"/><path d="M12 58H38L56 76H100"/></g><g class="dots"><circle cx="148" cy="46" r="5"/><circle cx="148" cy="64" r="5"/><circle cx="100" cy="76" r="5"/></g></svg>
+      <b>pino</b><span>Circuit boards, built with KiCad.</span><small>pino.luisg.me</small></a></li>
+    <li><a class="kin-tile" href="https://limite.luisg.me/" style="--tk:#B93A1E">
+      <svg viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" rx="16"/><g class="motif"><path d="M20 14V76"/><path d="M28 30C70 30 110 36 146 48"/><path d="M28 40C68 41 106 47 146 58"/><path d="M28 50C66 52 104 58 140 68"/><path d="M28 60C60 62 92 68 120 76"/></g></svg>
+      <b>limite</b><span>Strength checks of torno parts.</span><small>limite.luisg.me</small></a></li>
+    <li><span class="kin-tile" aria-current="page" style="--tk:#1F5F8B">
+      <svg viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" rx="16"/><g class="motif"><path d="M10 26C50 26 60 16 80 16C100 16 110 26 150 26"/><path d="M10 44C46 44 56 32 80 32C104 32 114 44 150 44"/><path d="M10 62C46 62 60 72 80 72C100 72 114 62 150 62"/></g><g class="dots"><circle cx="80" cy="52" r="9"/></g></svg>
+      <b>tunel</b><span>Air round torno parts and through them.</span><small>This page</small></span></li>
+    <li><a class="kin-tile molda" href="https://molda.luisg.me/">
+      <svg viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" rx="16"/><g class="dots"><circle cx="32" cy="27" r="3"/><circle cx="56" cy="27" r="3"/><circle cx="80" cy="27" r="3"/><circle cx="104" cy="27" r="3"/><circle cx="128" cy="27" r="3"/><circle cx="32" cy="63" r="3"/><circle cx="56" cy="63" r="3"/><circle cx="104" cy="63" r="3"/><circle cx="128" cy="63" r="3"/></g><g class="motif"><path d="M32 45H66Q80 45 80 59V63"/></g></svg>
+      <b>MOLDA</b><span>The workbench they plug into.</span><small>molda.luisg.me</small></a></li>
+  </ul>
+</section>
+<!-- /kin -->
+</main>
+
+<footer class="foot">
+  <p>tunel is a toolkit for <a href="https://molda.luisg.me/">MOLDA</a>. Apache-2.0. Source on <a href="https://github.com/luisg0nc/tunel">github.com/luisg0nc/tunel</a>.</p>
+  <p>This offering is not approved or endorsed by OpenCFD Limited.</p>
+  <p>OPENFOAM® is a registered trade mark of OpenCFD Limited.</p>
+</footer>
+</body>
+</html>
