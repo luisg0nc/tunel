@@ -1,0 +1,119 @@
+// What the engine and tunel agree on, held to the files the engine's own tests hold too: a job, and the results it
+// writes. They live in the engine's folder (`engine/tests/fixtures`), which is not here until the engine is merged; a
+// test whose file is not there is skipped. `TUNEL_ENGINE_FIXTURES` names another folder for them, to check against an
+// engine that is not merged yet. Nothing is copied from them into this repository.
+
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Frame } from '@molda/sdk'
+import { afterAll, describe, expect, it } from 'vitest'
+import { standOf } from './frames'
+import { jobOf } from './job'
+import { dataOf, resultIn, solvedOf } from './solved'
+import { RESULT } from './testResult'
+import { readFlow } from './study'
+import { trustWords, verdictOf } from './words'
+
+const FIXTURES = process.env.TUNEL_ENGINE_FIXTURES ?? fileURLToPath(new URL('../engine/tests/fixtures/', import.meta.url))
+const fixture = (name: string): string => join(FIXTURES, name)
+const json = (name: string): any => JSON.parse(readFileSync(fixture(name), 'utf8'))
+const has = (name: string): boolean => existsSync(fixture(name))
+
+const root = mkdtempSync(join(tmpdir(), 'molda-tunel-contract-'))
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+/** The folder of a build with the fixture as its `result.json`, which is where tunel reads one. */
+function buildWith(name: string): string {
+  const out = join(root, name.replace(/\W/g, '-'))
+  mkdirSync(out, { recursive: true })
+  copyFileSync(fixture(name), join(out, 'result.json'))
+  return out
+}
+
+/** Maps whose keys are the person's: the items' ids, the residuals' fields and the stages. */
+const MAPS = new Set(['forces.items', 'residuals', 'seconds'])
+
+/**
+ * The keys of a value at every level, whatever the values are. A list is the shape of its first member, a map named
+ * in `MAPS` the shape of its first value, and a null is left to match anything.
+ */
+function shapeOf(value: unknown, path = ''): unknown {
+  if (value === null) return '*'
+  if (Array.isArray(value)) return value.length === 0 || typeof value[0] !== 'object' ? 'list' : [shapeOf(value[0], path)]
+  if (typeof value !== 'object') return typeof value
+  const entries = Object.entries(value as Record<string, unknown>)
+  if (MAPS.has(path)) return { '*': entries.length === 0 ? '*' : shapeOf(entries[0]![1], `${path}.*`) }
+  return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)).map(([key, one]) => [key, shapeOf(one, path ? `${path}.${key}` : key)]))
+}
+
+/** The two shapes agree where neither is a null's, which stands for anything. */
+function agree(a: unknown, b: unknown, at = ''): string[] {
+  if (a === '*' || b === '*') return []
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return a === b ? [] : [`${at}: ${JSON.stringify(a)} against ${JSON.stringify(b)}`]
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) ? agree(a[0], b[0], `${at}[]`) : [`${at}: a list against what is none`]
+  const [ka, kb] = [Object.keys(a).sort(), Object.keys(b).sort()]
+  if (ka.join() !== kb.join()) return [`${at || 'the top'}: keys ${ka.join(', ')} against ${kb.join(', ')}`]
+  return ka.flatMap((key) => agree((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key], at ? `${at}.${key}` : key))
+}
+
+describe('the job the engine reads', () => {
+  const frames: Record<string, Frame> = { body: { position: [0, 0, 0], rotation: [0, 0, 0] }, wing: { position: [1800, 0, 350], rotation: [0, 0, 0] } }
+  const steps = { body: '/work/kart/body.step', wing: '/work/kart/wing.step' }
+  const made = (): ReturnType<typeof jobOf> => {
+    const { flow, problems } = readFlow(JSON.stringify({ format: 1, items: ['body', 'wing'], wind: { speed_ms: 27.8, ahead: [1, 0, 0] }, ground: { at: 'lowest', moving: true }, mesh: 'quick' }))
+    expect(problems).toEqual([])
+    return jobOf(flow!, frames, steps, 8)
+  }
+
+  it.skipIf(!has('job.outside.json'))('has the keys of the engine\'s job at every level, and no other', () => {
+    expect(shapeOf(made())).toEqual(shapeOf(json('job.outside.json')))
+  })
+
+  it.skipIf(!has('job.outside.json'))("is the engine's job for the same study, value for value", () => {
+    expect(JSON.parse(JSON.stringify(made()))).toEqual(json('job.outside.json'))
+  })
+
+  it('can say its own shape, so that the check above is no empty one', () => {
+    expect(shapeOf(made())).toMatchObject({ wind: { ahead: 'list', direction: 'list', speed_ms: 'number' }, ground: { moving: 'boolean', offset_mm: '*' }, items: [{ id: 'string', matrix: 'list', step: 'string' }] })
+  })
+})
+
+describe.each([
+  ['result.outside.json', false],
+  ['result.nulls.json', true]
+])("the engine's %s", (name, bare) => {
+  const frames: Record<string, Frame> = { body: { position: [0, 0, 0], rotation: [0, 0, 0] }, wing: { position: [1800, 0, 350], rotation: [0, 0, 0] } }
+  const stand = standOf({ wind: { speed_ms: 27.8, ahead: [1, 0, 0], yaw_deg: 0, pitch_deg: 0 }, ground: { at: 'lowest', moving: true } })
+
+  it.skipIf(!has(name))('is read as a result, ramp and all', async () => {
+    const result = await resultIn(buildWith(name))
+    expect(result).not.toBeNull()
+    expect(Array.isArray(result!.ramp)).toBe(true)
+    expect(result!.protocol).toBe(1)
+  })
+
+  it.skipIf(!has(name))('has the keys of what tunel types a result as, at every level', () => {
+    expect(agree(shapeOf(json(name)), shapeOf(RESULT))).toEqual([])
+  })
+
+  it.skipIf(!has(name))('is said in words, kept in a record and read back', async () => {
+    const result = (await resultIn(buildWith(name)))!
+    expect(verdictOf(result)).toMatch(/^(Settled|Nearly settled|Not settled): drag .* N, (lift|downforce) .* N at .* km\/h \((quick|normal|fine)\)/)
+    const words = trustWords(result).join(' ')
+    expect(words).toContain(`Mesh ${result.mesh.name}: ${result.mesh.cells} cells, `)
+    if (bare) expect(words).toContain('no wall layers were made')
+    else expect(words).toMatch(/wall layers on \d/)
+    const parts = Object.fromEntries(Object.keys(result.forces.items).map((id, i) => [id, i + 1]))
+    const kept = JSON.parse(JSON.stringify(dataOf(result, parts, frames, stand)))
+    expect(solvedOf({ item: 's1', number: 1, status: 'ok', data: kept } as never)).toMatchObject({ parts })
+  })
+
+  it.skipIf(!has(name))('has a force on each item that sums to the total, and a centre of force for each', async () => {
+    const { forces } = (await resultIn(buildWith(name)))!
+    for (const f of [forces.total, ...Object.values(forces.items)]) expect(f.centre_mm).toHaveLength(3)
+    const sum = Object.values(forces.items).reduce((total, f) => total + f.drag_n, 0)
+    expect(Math.abs(sum - forces.total.drag_n)).toBeLessThanOrEqual(Math.abs(forces.total.drag_n) * 0.05 + 1e-9)
+  })
+})
