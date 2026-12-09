@@ -1,8 +1,73 @@
-// tunel's main side: flow studies of torno parts. The kind, the checks and the tools are registered here as each is
-// made; its engine is the Python package in `engine/`, spoken to by `engine.ts`.
+// tunel's main side: flow studies of torno parts. It takes torno's published API, registers its areas, and what it
+// needs on this computer. Its engine is the Python package in `engine/`, spoken to by `engine.ts`.
 
 import type { MainHost } from '@molda/sdk'
+import type { TunelCtx } from './context'
+import { engineOf, standInOf } from './engine'
+import { registerKind } from './kind'
+import { registerPrompt } from './prompt'
+import { checkReady, MAKE, OPTIONAL, type ReadyDeps } from './ready'
+import { registerTools } from './tools'
+import { tornoOf } from './torno'
+import { registerWindow } from './window'
 
-export function activate(_host: MainHost): void {}
+const ENGINE = 'engine'
+/**
+ * How long each question of a check has. They are asked at once, and with the 4 s the app may take to end an engine
+ * this is within the time it gives a check.
+ */
+const PROBE_MS = 15_000
 
-export async function deactivate(): Promise<void> {}
+/** What deactivating ends: the checks' engines and the runs that make the environment. */
+const running = new Set<Promise<unknown>>()
+let leaving = new AbortController()
+
+function kept<T>(work: Promise<T>): Promise<T> {
+  running.add(work)
+  const done = (): void => void running.delete(work)
+  work.then(done, done)
+  return work
+}
+
+export function activate(host: MainHost): void {
+  const torno = tornoOf(host)
+  leaving = new AbortController()
+  const left = leaving.signal
+  const stand = standInOf()
+  const ctx: TunelCtx = { host, torno, engine: engineOf(host, stand), lines: [] }
+  // The prompt's last: it joins the lines the others add.
+  const areas = [registerKind, registerTools, registerPrompt]
+  for (const register of areas) register(ctx)
+  registerWindow(ctx)
+
+  /** Why the environment could not be made the last time it was tried. */
+  let failed: string | undefined
+  const probe = (): AbortSignal => AbortSignal.any([left, AbortSignal.timeout(PROBE_MS)])
+
+  const deps = async (): Promise<ReadyDeps> => ({
+    // The stand-in needs no uv and no environment.
+    uv: stand ? { found: true, version: 'a stand-in' } : await host.engine.uv(),
+    environment: stand ? { made: true, current: true } : await host.engine.environment(),
+    ping: () => kept(ctx.engine.ping(probe())),
+    versions: () => kept(ctx.engine.versions(probe())),
+    failed
+  })
+
+  host.readiness.register(async () => checkReady(await deps()), { optional: OPTIONAL })
+
+  host.readiness.onAction(MAKE, async (say, signal) => {
+    const ends = AbortSignal.any([signal, left])
+    failed = undefined
+    try {
+      await kept(host.engine.sync({ project: ENGINE }, say, ends))
+    } catch (e) {
+      if (!ends.aborted) failed = e instanceof Error ? e.message : String(e)
+      throw e
+    }
+  })
+}
+
+export async function deactivate(): Promise<void> {
+  leaving.abort()
+  await Promise.allSettled([...running])
+}
