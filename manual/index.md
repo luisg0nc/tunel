@@ -1,8 +1,8 @@
 # tunel
 
 tunel finds out how air flows round a part made with torno. You say how fast the air moves, which way the thing
-travels and whether it has a ground under it. tunel meshes the air with [gmsh](https://gmsh.info/), solves the flow
-with [OpenFOAM](https://www.openfoam.com/) on your computer, and gives you the drag, the lift or downforce and the side
+travels and whether it has a ground under it. tunel has [gmsh](https://gmsh.info/) make the surfaces of the parts, then [OpenFOAM](https://www.openfoam.com/) meshes the air and
+solves the flow on your computer, and gives you the drag, the lift or downforce and the side
 force on each part and on all of them. It shows the parts coloured by pressure, with an arrow for the wind and one for
 each force. It can also colour the skin by friction, draw flow lines, cut a plane through the air and read values
 under the pointer.
@@ -119,8 +119,9 @@ model (`in`, `out_left` and `out_right`) so that a rebuild never loses them.
    - Each opening gives one number. An inlet gives `speed_ms` (the speed of the air coming in, at most 102), or
      `flow_m3s` (cubic metres a second: 1 l/s is 0.001), or `pressure_pa` (the total pressure that pushes the air in,
      gauge). An outlet gives `pressure_pa` (the static pressure it leaves into, 0 for an open outlet) or `flow_m3s`.
-   - At least one opening must give a pressure. If every opening gives a flow, the flows in and out must add up to
-     within 1 percent.
+   - At least one opening must give a pressure. Fixed outflows are fine when the only pressure is at an inlet.
+   - An inlet that would take the air past Mach 0.3 (102 m/s) is refused, with the speed it would give: a `speed_ms`
+     over 102, a `pressure_pa` that is well over the lowest outlet pressure, or a `flow_m3s` over faces too small for it.
    - `of_build` is the build of the part that the faces were read from. A tag follows the part through every rebuild.
      A face number can point at another face after an edit, so tags are better. When a face has no like in a newer
      build, the study fails and names the opening, and you name the face again.
@@ -169,7 +170,7 @@ lies and what it shows.
 
 | Choice | Options |
 | --- | --- |
-| Plane | Along, across or level. Along cuts across the way the thing travels. Across cuts across its side. Level is a plane parallel to the ground. |
+| Plane | Section, Lengthwise or Level. Section is a cross-section: a plane across the way the thing travels. Lengthwise is a plane along the way, from the front to the back and up. Level is a plane parallel to the ground. |
 | Shows | Speed or pressure. Speed uses the flow lines' scale and pressure uses the pressure legend's. |
 
 Drag the plane in the view to move it, or use the field on the switch's card. It stops at the middle of a cell of the
@@ -240,6 +241,10 @@ Claude to build it again.
 | Ground | Where it is (a height in the project, or under the lowest point of the parts), and whether it moves with the air. None for free air. |
 | Reference | The frontal area and the length the coefficients are held to, and whether tunel measured them. |
 | The table | The drag, the lift or downforce and the side force on each part and in all, with Cd and Cl. The side force has a sign: positive is to the right of the way of travel. |
+
+Where the air went past Mach 0.3 anywhere, the panel says "Air past Mach 0.3 somewhere: solved as incompressible, do not
+trust the numbers.", calls a settled solve nearly settled, and a requirement on it reads "not checked". This holds for
+air through a part too.
 
 A lift below zero is a downforce, and the panel says "downforce". With a pitch the drag is along the air and the lift along up, so the two are not at right angles. The panel also says how far to trust the result: the
 mesh, how close the solve came, and for a quick mesh that it is good for comparing and not for a final number. When a

@@ -1,6 +1,7 @@
-// Cut: a plane through the air, coloured by the speed or by the pressure coefficient, from `air.bin` of the build that
-// is drawn. A switch ("Cut", key X) puts it there, a choice says which way it lies (along, across or level, the planes
-// whose normal is the way ahead, the way across it, and up), another what it shows, and a drag on the plane, or a field in
+// Cut: a plane through the air, coloured by the speed or by the pressure (a coefficient outside, pascals through a part),
+// from `air.bin` of the build that is drawn. A switch ("Cut", key X) puts it there, a choice says which way it lies
+// (Section, Lengthwise or Level, the planes whose normal is the way ahead, the way across it, and up: their ids are
+// along, across and level), another what it shows, and a drag on the plane, or a field in
 // the switch's card, moves it along its normal. The plane is the box's own cells: of the grid's three axes it takes the
 // one nearest each way, and shows the slice the plane lies in, cell for cell, with nothing drawn where a cell has no air.
 // What the person has set stays in the window for the run (`createCutStore`), in no file.
@@ -40,8 +41,8 @@ type Cut = 'along' | 'across' | 'level'
 /** The tools' ids, as the layer offers them for each item. */
 const TOOLS = ['cut', 'cut-axis', 'cut-value'] as const
 const CUTS: Array<{ id: Cut; name: string }> = [
-  { id: 'along', name: 'Along' },
-  { id: 'across', name: 'Across' },
+  { id: 'along', name: 'Section' },
+  { id: 'across', name: 'Lengthwise' },
   { id: 'level', name: 'Level' }
 ]
 const WHICH: Array<{ id: Which; name: string }> = [

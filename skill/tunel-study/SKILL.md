@@ -9,7 +9,7 @@ A flow study is an item that puts torno parts in a wind tunnel on this computer,
 first kind is the air round a thing, an outside study, and it is what most of this page is about. "Flow through a part"
 is the second kind.
 
-An outside study meshes the air round the parts with gmsh and solves the flow with OpenFOAM. It answers the drag, the
+An outside study has gmsh make the parts' surfaces, then OpenFOAM's own mesher meshes the air round them and solves the flow. It answers the drag, the
 lift or downforce and the side force on each part and on all of them, and draws the pressure on their skin. The parts
 are the ones in the Assembly, where they stand. The study stands where its first part stands.
 
@@ -183,8 +183,9 @@ inlet at 5 m/s on `F1` and one outlet at 0 Pa on `F2`. Change it to the real fac
 | outlet | `pressure_pa` | the static pressure the air leaves into: 0 for an outlet open to the room |
 | outlet | `flow_m3s` | the flow that must leave through it |
 
-At least one opening must give a pressure, or the solve has nothing to hold the pressure to. When every opening gives a
-flow, the flows in and out must add up to within 1 percent: the build says by how much they differ when they don't. Use
+At least one opening must give a pressure, or the solve has nothing to hold the pressure to. Fixed outflows are fine
+when the only pressure is at an inlet. An inlet that would take the air past Mach 0.3 (102 m/s) is refused in words: a
+speed over 102, a pressure well over the lowest outlet pressure, or a flow over faces too small for it. Use
 a speed or a flow at the inlet and a pressure of 0 at the outlets for the usual question, how much is lost. Use a
 pressure at the inlet and at the outlets to ask how much air a given pressure moves.
 
@@ -205,6 +206,9 @@ for an outlet, its share of what leaves. Read these before you answer:
 - **Air going back.** Where air goes the wrong way over more than 5 percent of an opening (out of an inlet, or into an
   outlet), the result says so by name. That usually means the opening is too big for the flow, or the part has a dead
   end beside it. Say it, and suggest a smaller opening or a different place for it, before you trust the split.
+- **Mach.** Where the air went past Mach 0.3 (102.9 m/s) anywhere, the solve took it as incompressible and the numbers
+  are not to be trusted. The result says "Air past Mach 0.3 somewhere", a settled solve is called nearly settled at
+  best, and a requirement on it reads "not checked". This holds for a study of the air round a thing too.
 - A `quick` result is for comparing one design with another, not for a final number. It says so.
 
 The pressure on the walls is in pascals, gauge, and the cut and the probe say pascals too, with no coefficient. A study

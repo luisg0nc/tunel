@@ -128,7 +128,7 @@ describe('the tools', () => {
     registered.push(...tools)
     expect(tools.map((one) => [one.id, one.type, one.key])).toEqual([['cut', 'switch', 'x'], ['cut-axis', 'choice', undefined], ['cut-value', 'choice', undefined]])
     expect(tools[0]!.name).toBe('Cut')
-    expect(tools[1]!.options).toEqual([{ id: 'along', name: 'Along' }, { id: 'across', name: 'Across' }, { id: 'level', name: 'Level' }])
+    expect(tools[1]!.options).toEqual([{ id: 'along', name: 'Section' }, { id: 'across', name: 'Lengthwise' }, { id: 'level', name: 'Level' }])
     expect(tools[2]!.options).toEqual([{ id: 'speed', name: 'Speed' }, { id: 'pressure', name: 'Pressure' }])
     for (const tool of tools) expect(tool.icon).toMatch(/^dist\/icons\/cut[a-z-]*\.svg$/)
   })
@@ -446,7 +446,7 @@ describe('the plane, for air through a part', () => {
     for (const id of ['cut', 'cut-axis', 'cut-value']) expect(tools.offers.get(id)).toBeNull()
     tools.set('cut', { active: true })
     await vi.waitFor(() => expect(planeOf(group)).toBeDefined())
-    // Along is the plane the air runs through: of y here, the middle of three cells.
+    // 'along' is the section, whose normal is along the way the air goes: of y here, the middle of three cells.
     tools.set('cut-axis', { choice: 'along' })
     await vi.waitFor(() => expect(new THREE.Box3().setFromObject(planeOf(group)!).min.y).toBeCloseTo(-100 + 1.5 * 100, 4))
   })
