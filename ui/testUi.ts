@@ -27,6 +27,7 @@ export const shown = (build = 3, more: Partial<FlowShown> = {}, result: KeptResu
     stand: STAND,
     dropped: 0,
     ramp: RESULT.ramp,
+    cp: { min: RESULT.pressure.cp_min, max: 1 },
     trust: trustWords(result),
     newest: true
   },

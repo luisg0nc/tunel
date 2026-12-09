@@ -49,6 +49,15 @@ const ask = (body: unknown): Promise<ProbeAnswer | null> => Promise.resolve(hand
 const box = (body: unknown) => Promise.resolve(handlers.get('skinBox')!(body, { project }))
 const through = (origin: number[], direction: number[], node?: string) => ({ study: 's1', build: 4, ray: { origin, direction }, ...(node ? { node } : {}) })
 
+describe('valuesAt, where the solver wrote no wall shear', () => {
+  // The engine's probe.bin has NaN for the shear of a vertex with none: JSON cannot say it, so the answer says null.
+  it('answers a shear of null if any vertex of the face has none, and the other numbers as they are', () => {
+    const rows = new Float32Array([1, 10, 100, 1, 10, Number.NaN, 1, 10, 100])
+    expect(valuesAt(rows, { vertices: [0, 1, 2], weights: [0.5, 0.25, 0.25] } as never)).toEqual({ cp: 1, pa: 10, shear_pa: null })
+    expect(valuesAt(rows, { vertices: [0, 2, 2], weights: [0.5, 0.25, 0.25] } as never).shear_pa).toBe(100)
+  })
+})
+
 describe('valuesAt', () => {
   it('reads the three numbers of a vertex of the second item at the second item\'s offset, past the first\'s eight', () => {
     const skinned = parseSkin(skin(['body', 'wing']))!

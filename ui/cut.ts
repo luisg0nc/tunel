@@ -74,8 +74,12 @@ export interface Slice {
   rgba: Uint8Array
 }
 
-/** The slice `index` of the grid across `axis`, of the speed or the pressure, coloured by `ramp`. */
-export function sliceOf(air: Air, which: Which, axis: Axis, index: number, ramp: string[]): Slice {
+/**
+ * The slice `index` of the grid across `axis`, of the speed or the pressure, coloured by `ramp`. The speed's bytes lie
+ * over the ramp as they are. The pressure's lie over the air's own range of Cp, which is not the legend's, so each is
+ * put where its Cp stands in `range`, the legend's, and a colour means what the legend says.
+ */
+export function sliceOf(air: Air, which: Which, axis: Axis, index: number, ramp: string[], range?: { min: number; max: number }): Slice {
   const [u, v] = inPlane(axis)
   const [nx, ny] = air.n
   const field = which === 'speed' ? air.speed : air.pressure
@@ -92,7 +96,12 @@ export function sliceOf(air: Air, which: Which, axis: Axis, index: number, ramp:
       const at = (i + width * j) * 4
       // A cell with no air stays clear, whatever its colour would have been.
       if (byte === NO_AIR) continue
-      rgba.set(colourOf(ramp, byte), at)
+      let place = byte
+      if (which === 'pressure' && range && range.max > range.min) {
+        const cp = air.cpMin + (byte / TOP_BYTE) * (air.cpMax - air.cpMin)
+        place = Math.min(1, Math.max(0, (cp - range.min) / (range.max - range.min))) * TOP_BYTE
+      }
+      rgba.set(colourOf(ramp, place), at)
       rgba[at + 3] = 255
     }
   return { width, height, rgba }
@@ -216,7 +225,7 @@ export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: La
       const axis = axes[(tool('cut-axis').get().choice ?? 'along') as Cut] ?? axes.along
       const which: Which = tool('cut-value').get().choice === 'pressure' ? 'pressure' : 'speed'
       const index = sliceIndex(grid.n[axis], store.get(key))
-      const slice = sliceOf(grid, which, axis, index, drawn.ramp)
+      const slice = sliceOf(grid, which, axis, index, drawn.ramp, drawn.cp)
       const [u, v] = inPlane(axis)
       const cell = (grid.max[axis] - grid.min[axis]) / grid.n[axis]
       const along = grid.min[axis] + (index + 0.5) * cell

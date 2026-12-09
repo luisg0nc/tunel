@@ -73,6 +73,7 @@ function probed({ alternate = null, answer = async ({ ray }) => found([ray.origi
 describe('the words', () => {
   it('say the pressure coefficient, the pressure and the wall shear, three figures of each', () => {
     expect(probeWords({ cp: -0.4213, pa: -196.4, shear_pa: 1.304 })).toBe('Cp -0.421, -196 Pa, shear 1.3 Pa')
+    expect(probeWords({ cp: 1.25, pa: 7, shear_pa: null })).toBe('Cp 1.25, 7 Pa')
     expect(probeWords({ cp: 1, pa: 0, shear_pa: 0 })).toBe('Cp 1, 0 Pa, shear 0 Pa')
     expect(probeWords({ cp: 0.00012345, pa: 12345.6, shear_pa: 0.5 })).toBe('Cp 0.000123, 12300 Pa, shear 0.5 Pa')
   })

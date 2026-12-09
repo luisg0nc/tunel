@@ -22,7 +22,8 @@ export interface ProbeAnswer {
   cp: number
   /** Pressure in pascals, gauge, with the air's density. */
   pa: number
-  shear_pa: number
+  /** Null where the solver wrote none for a vertex of the face the ray met. */
+  shear_pa: number | null
   /** The item the skin is of, by its node's name. */
   node: string
   /** Where the ray met it, in the study's frame, mm. */
@@ -32,9 +33,10 @@ export interface ProbeAnswer {
 }
 
 /** The three numbers at a face, weighed by where the ray met it, of rows of three for each vertex of the file. */
-export function valuesAt(rows: Float32Array, { vertices, weights }: Pick<RayHit, 'vertices' | 'weights'>): { cp: number; pa: number; shear_pa: number } {
+export function valuesAt(rows: Float32Array, { vertices, weights }: Pick<RayHit, 'vertices' | 'weights'>): { cp: number; pa: number; shear_pa: number | null } {
   const one = (field: number): number => vertices.reduce((sum, vertex, k) => sum + weights[k]! * rows[vertex * FIELDS + field]!, 0)
-  return { cp: one(0), pa: one(1), shear_pa: one(2) }
+  const shear = one(2)
+  return { cp: one(0), pa: one(1), shear_pa: Number.isFinite(shear) ? shear : null }
 }
 
 const vec3 = z.tuple([z.number(), z.number(), z.number()])

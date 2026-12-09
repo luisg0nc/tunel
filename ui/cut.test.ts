@@ -76,6 +76,18 @@ describe('sliceOf', () => {
     expect(hexOf(along.rgba, 2 + 3 * 1)).toBe(hexOf(new Uint8Array([...colourOf(RAMP, 3 + 20 + 100), 255]), 0))
   })
 
+  // The air's pressure runs over its own range, the legend's over another: a colour has to mean what the legend says.
+  it('sets the pressure against the legend\'s range, not the air\'s own', () => {
+    // The air's bytes 0 and 254 are cp -1.5 and 1. A legend of -1.5 to 3.5 puts cp 1 half way up its ramp.
+    const air = readAir(airFile({ cpMin: -1.5, cpMax: 1, pressure: (i) => (i === 0 ? 0 : 254) }))!
+    const slice = sliceOf(air, 'pressure', 2, 0, RAMP, { min: -1.5, max: 3.5 })
+    expect(hexOf(slice.rgba, 0)).toBe('#000000')
+    expect(hexOf(slice.rgba, 1)).toBe('#ff0000')
+    // The speed has the one scale there is: the byte over the ramp.
+    const speed = sliceOf(readAir(airFile({ speed: () => 127 }))!, 'speed', 2, 0, RAMP, { min: -1.5, max: 3.5 })
+    expect(hexOf(speed.rgba, 0)).toBe('#ff0000')
+  })
+
   // Review Focus 1: a cell with no air shows nothing, never a made-up value.
   it('has alpha 0 where a cell has no air, and a colour of nothing at all', () => {
     const holed = readAir(airFile({ speed: (i, j, k) => (i === 1 && j === 1 ? 255 : i + j + k), pressure: (i) => (i === 2 ? 255 : 3) }))!
@@ -257,7 +269,9 @@ describe('the plane', () => {
     await vi.waitFor(() => {
       const data = ((planeOf(group)!.material as THREE.MeshBasicMaterial).map as THREE.DataTexture).image.data as Uint8Array
       // Across, y cell 1 (of 3, at half): x by z, cell (0, 1, 0)'s pressure byte.
-      const [r, g, b] = colourOf(RAMP, 20)
+      // The air's byte 20 is a Cp over the air's range (-1.5 to 1), put where it stands in the legend's (-1.8 to 1).
+      const place = ((-1.5 + (20 / 254) * 2.5 + 1.8) / 2.8) * 254
+      const [r, g, b] = colourOf(RAMP, place)
       expect([...data.slice(0, 3)]).toEqual([r, g, b])
     })
   })

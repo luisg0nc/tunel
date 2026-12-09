@@ -41,6 +41,9 @@ describe('what the window is told of a study', () => {
     // The colours of the legend, for what is coloured by the same ramp, with the first at the lowest.
     expect(drawn!.ramp).toHaveLength(9)
     expect(drawn!.ramp[0]).toBe('#313695')
+    // The range of the pressure legend, which is the one the cut's pressure is set against.
+    expect(drawn!.cp.max).toBe(1)
+    expect(drawn!.cp.min).toBeLessThan(drawn!.cp.max)
     expect(drawn!.ramp.at(-1)).toBe('#d73027')
     expect(drawn!.trust).toHaveLength(1)
     expect(drawn!.trust[0]).toMatch(/^Mesh normal: \d+ cells, wall layers on \d+ percent of the skin, y\+ from/)
