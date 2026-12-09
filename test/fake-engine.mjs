@@ -1,0 +1,159 @@
+// Stands in for tunel's engine in tests: `python -m tunel_kernel <op> [args]`, one process for each op, one JSON object
+// to a line on stdout (the run protocol, protocol 1, of engine/README.md). It needs neither gmsh nor OpenFOAM.
+//
+//   ping       who the engine is
+//   versions   gmsh's version and the solver it found
+//   solve --job <file> --out <dir>
+//              stage lines `surface`, `mesh`, `start`, `solve` (at 0.6) and `read`, then the end line. It writes
+//              flow.glb, flow.refs.json, result.json and run.log into `out`, and nothing outside it.
+//
+// What a solve answers is no flow at all, but rules a test can work out by hand. With n items, q = 0.5 x density x
+// speed squared, A = the job's reference area, or 10 000 mm2 (a 100 mm cube's face) to each item:
+//   each item's drag = q x 0.01 x 1.05 (so cd of 1.05 on its own cube); the total is n times that;
+//   lift and side are 0; cd = total drag / (q x A); the force acts along `direction`, at [50 + 150 i, 50, 50] mm.
+//
+// Switches:
+//   FAKE_TUNEL_LOG=<file>      each run adds one line: {"argv": [...], "pid": n}, with "job" for a solve
+//   FAKE_TUNEL_DELAY_MS=<ms>   how long a solve takes, in its `solve` stage
+//   FAKE_TUNEL_FAIL=surface_open|overlap|mesh|diverged|timeout|no_solver|mach|crash   a solve ends in that failure
+//   FAKE_TUNEL_HANG=solve      a solve never leaves its `solve` stage, until its process is ended or its input closes
+//   FAKE_TUNEL_VERSIONS=no-gmsh|no-solver|foundation|old|no-mpi   what `versions` finds
+//   FAKE_TUNEL_SETTLED=settled|nearly|not settled   how a solve says it settled (settled by default)
+
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { RAMP, refsOf, skin } from './glb.mjs'
+
+const env = process.env
+const argv = process.argv.slice(2)
+
+const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+const option = (name) => argv[argv.indexOf(name) + 1]
+
+const GMSH = '4.15.2'
+const SOLVER = { found: true, flavour: 'esi', version: 'v2606', api: 2606, dir: '/opt/openfoam2606', mpi: true, usable: true, why: null }
+const SOLVERS = {
+  'no-solver': { found: false },
+  foundation: { ...SOLVER, flavour: 'foundation', version: '13', api: 0, usable: false, why: "The Foundation's OpenFOAM is not run yet." },
+  old: { ...SOLVER, version: 'v2312', api: 2312, usable: false, why: 'ESI v2312 is too old: v2406 or newer is needed.' },
+  'no-mpi': { ...SOLVER, mpi: false, usable: false, why: 'mpirun was not found.' }
+}
+
+const CELLS = { quick: 512_340, normal: 3_000_000, fine: 10_000_000 }
+const MOVED = { settled: 0.004, nearly: 0.03, 'not settled': 0.08 }
+
+/** The end line of each failure `FAKE_TUNEL_FAIL` asks for. */
+const FAILURES = {
+  surface_open: (job) => ({ code: 'surface_open', at: 'surface', message: `The surface of ${job.items[0].id} is not closed.` }),
+  overlap: (job) => ({ code: 'overlap', at: 'surface', message: `${job.items[0].id} and ${job.items.at(-1).id} overlap.` }),
+  no_solver: () => ({ code: 'no_solver', at: 'surface', message: 'No OpenFOAM was found.' }),
+  mach: (job) => ({ code: 'mach', at: 'surface', message: `${job.wind.speed_ms} m/s is over Mach 0.3: tunel does not model compressible flow.` }),
+  mesh: () => ({ code: 'mesh', at: 'mesh', message: 'The point the air starts from is inside a part, or a surface is open.' }),
+  diverged: () => ({ code: 'diverged', at: 'solve', message: 'The solver diverged: Floating point exception' }),
+  timeout: () => ({ code: 'timeout', at: 'solve', message: 'The solve did not finish in 235 minutes.' }),
+  crash: () => ({ code: 'crash', at: 'solve', message: 'FOAM FATAL ERROR: cannot open file' })
+}
+
+function resultOf(job) {
+  const items = job.items.map(({ id }) => id)
+  const rho = job.air.density
+  const speed = job.wind.speed_ms
+  const q = 0.5 * rho * speed * speed
+  const measured = job.reference.area_mm2 === null
+  const area = measured ? 10_000 * items.length : job.reference.area_mm2
+  const [dx, dy, dz] = job.wind.direction
+  const forces = (drag, centre) => ({
+    drag_n: drag,
+    lift_n: 0,
+    side_n: 0,
+    cd: drag / (q * area * 1e-6),
+    cl: 0,
+    cs: 0,
+    force_n: [drag * dx, drag * dy, drag * dz],
+    moment_nm: [0, 0, 0],
+    centre_mm: centre
+  })
+  const one = q * 0.01 * 1.05
+  const centres = items.map((_, i) => [50 + 150 * i, 50, 50])
+  const mean = centres[0].map((_, k) => centres.reduce((sum, c) => sum + c[k], 0) / centres.length)
+  const settled = env.FAKE_TUNEL_SETTLED ?? 'settled'
+  return {
+    protocol: 1,
+    type: 'outside',
+    settled,
+    residuals: { p: 8e-5, U: 3e-5, k: 2e-5, omega: 1e-5 },
+    drag_moved: MOVED[settled] ?? MOVED['not settled'],
+    iterations: 412,
+    mesh: { name: job.mesh, cells: CELLS[job.mesh], layers_share: 0.82, yplus: { min: 4, mean: 48, max: 190 } },
+    wind: { speed_ms: speed, direction: job.wind.direction },
+    up: job.up,
+    ground: job.ground ? { offset_mm: job.ground.offset_mm ?? 0, moving: job.ground.moving } : null,
+    reference: { area_mm2: area, length_mm: job.reference.length_mm ?? 100, measured },
+    forces: {
+      total: forces(one * items.length, mean),
+      items: Object.fromEntries(items.map((id, i) => [id, forces(one, centres[i])]))
+    },
+    pressure: { cp_min: -1.2, cp_max: 1 },
+    ramp: RAMP,
+    seconds: { surface: 1, mesh: 1, solve: 1 },
+    versions: { solver: SOLVER.version, gmsh: GMSH }
+  }
+}
+
+async function solve(job, out) {
+  const stage = (name, line, fraction) => send({ event: 'stage', stage: name, line, fraction })
+  const asked = env.FAKE_TUNEL_FAIL
+  const fail = () => {
+    send({ ok: false, ...FAILURES[asked](job) })
+    process.exitCode = 1
+  }
+  stage('surface', 'Reading the surfaces', 0.05)
+  if (asked && FAILURES[asked] && ['surface_open', 'overlap', 'no_solver', 'mach'].includes(asked)) return fail()
+  stage('mesh', 'Meshing', 0.3)
+  if (asked === 'mesh') return fail()
+  stage('start', 'Starting from potential flow', 0.35)
+  const result = resultOf(job)
+  stage('solve', `Solving: iteration 120 of 500, drag ${Math.round(result.forces.total.drag_n)} N`, 0.6)
+  if (env.FAKE_TUNEL_DELAY_MS) await sleep(Number(env.FAKE_TUNEL_DELAY_MS))
+  if (env.FAKE_TUNEL_HANG === 'solve') await new Promise(() => setInterval(() => {}, 60_000))
+  if (asked) return fail()
+  stage('read', 'Reading the results', 1)
+  const ids = job.items.map(({ id }) => id)
+  writeFileSync(join(out, 'flow.glb'), skin(ids))
+  writeFileSync(join(out, 'flow.refs.json'), `${JSON.stringify(refsOf(ids))}\n`)
+  writeFileSync(join(out, 'run.log'), 'Time = 412\nEnd\n')
+  writeFileSync(join(out, 'result.json'), `${JSON.stringify(result)}\n`)
+  send({ ok: true, result })
+}
+
+async function run() {
+  const [op] = argv
+  const job = op === 'solve' ? JSON.parse(readFileSync(option('--job'), 'utf8')) : undefined
+  if (env.FAKE_TUNEL_LOG) appendFileSync(env.FAKE_TUNEL_LOG, `${JSON.stringify({ argv, pid: process.pid, ...(job ? { job } : {}) })}\n`)
+  if (op === 'ping') return send({ ok: true, engine: 'tunel_kernel', version: '1.0.0', protocol: 1 })
+  if (op === 'versions') {
+    const which = env.FAKE_TUNEL_VERSIONS
+    return send({
+      ok: true,
+      engine: 'tunel_kernel',
+      version: '1.0.0',
+      protocol: 1,
+      gmsh: which === 'no-gmsh' ? null : GMSH,
+      solver: SOLVERS[which] ?? SOLVER
+    })
+  }
+  if (op === 'solve') return solve(job, option('--out'))
+  throw new Error(`unknown op ${op}`)
+}
+
+// Its input closes when whoever started it has gone: it goes too.
+process.stdin.on('end', () => process.exit(1))
+process.stdin.resume()
+try {
+  await run()
+} catch (e) {
+  process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`)
+  process.exitCode = 1
+}
+process.stdin.destroy()

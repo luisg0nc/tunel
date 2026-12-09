@@ -1,0 +1,37 @@
+{
+  "name": "molda-toolkit-tunel",
+  "private": true,
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "description": "tunel for MOLDA: flow studies of torno parts, meshed with gmsh and solved with OpenFOAM",
+  "type": "module",
+  "packageManager": "pnpm@10.28.2",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild"],
+    "overrides": {
+      "@molda/sdk": "https://github.com/luisg0nc/molda/releases/download/sdk-v1.1.0/molda-sdk-1.1.0.tgz"
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "pack": "node build.mjs && molda-pack",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@molda/sdk": "^1.1.0",
+    "@types/node": "^26.6.4",
+    "@types/three": "0.186.0",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.0.1",
+    "three": "0.186.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.3"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}
