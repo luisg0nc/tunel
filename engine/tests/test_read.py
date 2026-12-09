@@ -137,3 +137,20 @@ def test_v2512_s_y_plus_file_says_the_last_time_twice(tmp_path):
     (tmp_path / "0" / "yPlus.dat").write_text((SAMPLES / "yPlus.dat").read_text())
     told = read.yplus(tmp_path, re.compile(r"part_.*"))
     assert told == pytest.approx({"min": 0.686793426, "mean": 12.4559847, "max": 39.159002})
+
+
+@pytest.mark.parametrize(
+    ("name", "columns", "first"),
+    [
+        ("flow.surfaceFieldValue.dat", ["Time", "sum(phi)"], [1, -7.99999964e-03]),
+        ("pressure.surfaceFieldValue.dat", ["Time", "areaAverage(p)", "areaAverage(pTotal)"], [1, 9.42497959, 21.9249796]),
+        ("freestream.surfaceFieldValue.dat", ["Time", "areaAverage(p)"], [1, None]),
+    ],
+)
+def test_v2512_s_surface_field_value_files(tmp_path, name, columns, first):
+    """Four lines of the region first, then the columns' names after `Time`, tab between them."""
+    (tmp_path / "0").mkdir()
+    (tmp_path / "0" / "surfaceFieldValue.dat").write_text((SAMPLES / name).read_text())
+    table = read.series(tmp_path)
+    assert list(table) == columns and len(table["Time"]) == 3
+    assert [table[c][0] for c in columns if first[columns.index(c)] is not None] == pytest.approx([v for v in first if v is not None])

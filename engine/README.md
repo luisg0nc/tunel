@@ -280,9 +280,9 @@ and Spalding's wall function. The air comes in with 1 % turbulence and an eddy v
 ground runs the way the thing travels, at the air's speed along that way.
 
 The outlet's pressure is held at 0 and the inlet's is free, so the free stream's pressure carries the losses of the
-whole box (a tenth of the dynamic pressure round a 100 mm cube in v2512). A function object, `freestream`, averages `p`
-over the inlet at each iteration, and the pressure coefficient, the probe's pressure and `air.bin` are taken from its
-last value. Where it wrote none the free stream is taken at 0, and `run.log` says so.
+whole box: 0.066 of the dynamic pressure round a 100 mm cube in free air, in v2512. A function object, `freestream`,
+averages `p` over the inlet at each iteration, and the pressure coefficient, the probe's pressure and `air.bin` are
+taken from its last value. Where it wrote none the free stream is taken at 0, and `run.log` says so.
 
 Every field's `boundaryField` begins with `#includeEtc "caseDicts/setConstraintTypes"`, as ESI's tutorials do, so that
 the patches the case never names (the processor patches of a run in parallel) take their type by their group.
