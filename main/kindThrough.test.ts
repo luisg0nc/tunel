@@ -144,6 +144,17 @@ describe('each way a build of air through a part fails, in words', () => {
     expect(r.torno.calls.step).toEqual([])
   })
 
+  it('refuses an inlet whose flow over its faces is air past Mach 0.3, with its speed, and solves nothing', async () => {
+    log()
+    // 0.02 m3/s through the inlet's 100 mm2 is 200 m/s; the speed the file gives is held in readFlow, a flow here, by the faces' area.
+    r.write({ ...THROUGH, mesh: 'normal', inlets: [{ name: 'in', faces: ['manifold/air/F1'], flow_m3s: 0.02 }] })
+    const { answer } = await r.build()
+    expectFailed(answer, 'mach', 'The inlet "in" takes 0.02 m3/s through 100 mm2: air at about 200 m/s, past Mach 0.3 (102 m/s). Give a smaller flow, or name larger faces.')
+    expect(solves()).toEqual([])
+    r.write({ ...THROUGH, mesh: 'normal', inlets: [{ name: 'in', faces: ['manifold/air/F1'], flow_m3s: 0.005 }] })
+    expect((await r.build()).answer.ok).toBe(true)
+  })
+
   it('names every lost face as a problem, the first as the verdict', async () => {
     r.torno.latest.manifold = 14
     r.torno.likes = { [F1]: null, [F5]: null }
@@ -185,10 +196,10 @@ describe('each way a build of air through a part fails, in words', () => {
   })
 
   it('has the faults of the file as its problems, the first error as the verdict', async () => {
-    r.write({ ...THROUGH, outlets: [{ name: 'out', faces: [F4], flow_m3s: 0.001 }], inlets: [{ name: 'in', faces: [F1], flow_m3s: 0.002 }] })
+    r.write({ ...THROUGH, outlets: [{ name: 'in', faces: [F4], flow_m3s: 0.001 }], inlets: [{ name: 'in', faces: [F1], flow_m3s: 0.002 }] })
     const { answer } = await r.build()
     expect(answer.ok).toBe(false)
-    expect(answer.verdict).toBe('flow.json: At least one opening must give a pressure.')
+    expect(answer.verdict).toBe('flow.json: outlets[0].name: each opening has a name of its own, and "in" is taken.')
     expect(errorsOf(answer).length).toBe(2)
   })
 

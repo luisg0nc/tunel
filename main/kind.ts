@@ -19,10 +19,10 @@ import { carried } from './refs'
 import { framesOf, buildsOf, dataOf, dataThrough, placeOf, solvedOf, staleOf, throughOf } from './solved'
 import { type Stand, standOf } from './frames'
 import { GRACE_S, jobOf, runSeconds, throughJobOf } from './job'
-import { hasAir, type Result, type ThroughResult } from './protocol'
+import { hasAir, type JobOpening, type Result, type ThroughResult } from './protocol'
 import { moveWatch, REBUILD_NOTE } from './window'
-import { FLOW_FILE, FLOW_MAX_BYTES, type Flow, type ThroughFlow, itemsNamed, readFlow, template, throughTemplate } from './study'
-import { backFlowWords, capped, machWords, meshWords, settledWords, slowFlowWords, throughSettledWords, throughVerdictOf, verdictOf } from './words'
+import { FLOW_FILE, FLOW_MAX_BYTES, MOST_SPEED_MS, type Flow, type ThroughFlow, itemsNamed, readFlow, template, throughTemplate } from './study'
+import { backFlowWords, capped, figure, machWords, meshWords, settledWords, slowFlowWords, throughSettledWords, throughVerdictOf, verdictOf } from './words'
 
 /** How long torno has to make a part's STEP. */
 export const TORNO_MS = 120_000
@@ -237,6 +237,8 @@ async function throughBuild(ctx: TunelCtx, item: ItemInfo, context: BuildContext
     stop()
     const where = await openingsFor(ctx.torno, project, read.number, flow, faces.faces as Record<string, string>, signal)
     if ('failed' in where) return failed(step, where.failed)
+    const fast = tooFast(where.openings)
+    if (fast !== null) return failed('mach', fast)
 
     step = 'engine'
     stop()
@@ -253,6 +255,19 @@ async function throughBuild(ctx: TunelCtx, item: ItemInfo, context: BuildContext
   } catch (e) {
     return ended(e, signal, step)
   }
+}
+
+/** The words for the first inlet that gives a flow over faces so small that the air would pass Mach 0.3; null where none does. */
+function tooFast(openings: JobOpening[]): string | null {
+  for (const one of openings) {
+    if (one.kind !== 'inlet' || one.flow_m3s === null) continue
+    const area = one.faces.reduce((sum, face) => sum + face.area, 0)
+    const speed = one.flow_m3s / (area * 1e-6)
+    if (speed > MOST_SPEED_MS) {
+      return `The inlet "${one.name}" takes ${figure(one.flow_m3s)} m3/s through ${figure(area)} mm2: air at about ${figure(speed)} m/s, past Mach 0.3 (${MOST_SPEED_MS} m/s). Give a smaller flow, or name larger faces.`
+    }
+  }
+  return null
 }
 
 const rampOfThrough = (result: ThroughResult): Legend['ramp'] => rampOf(result)

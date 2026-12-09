@@ -21,8 +21,6 @@ export const MOST_FACES = 32
 const NAME_CHARS = 40
 /** The most a pressure may be, Pa, either way: well past anything air in a duct does. */
 const MOST_PRESSURE_PA = 1e6
-/** How far the flows in and out may differ, over the larger, when every opening gives a flow. */
-const BALANCE = 0.01
 
 export const MESHES = ['quick', 'normal', 'fine'] as const satisfies readonly MeshName[]
 
@@ -310,17 +308,24 @@ function readOpenings(value: unknown, kind: 'inlets' | 'outlets', faces: Faces, 
   })
 }
 
-/** The rules of the openings together: a pressure somewhere, and flows that add up where they are all given. */
-function holdOpenings(inlets: Opening[], outlets: Opening[], say: Say): void {
+/**
+ * The rules of the openings together: a pressure somewhere, and no inlet driven past Mach 0.3 by its pressure over the
+ * lowest outlet pressure. The air an inlet takes by a speed or a flow is held where the faces' areas are known, at the build.
+ */
+function holdOpenings(inlets: Opening[], outlets: Opening[], density: number, say: Say): void {
   const all = [...inlets, ...outlets]
   // A list that is not read has its own error; what the rest says of the whole would only repeat it.
   if (inlets.length === 0 || outlets.length === 0) return
   if (!all.some((one) => one.pressure_pa !== null)) say.error('At least one opening must give a pressure.')
-  if (all.every((one) => one.flow_m3s !== null)) {
-    const sum = (list: Opening[]): number => list.reduce((total, one) => total + one.flow_m3s!, 0)
-    const [into, out] = [sum(inlets), sum(outlets)]
-    if (Math.abs(into - out) > BALANCE * Math.max(into, out)) say.error(`The flows must add up: ${figure(into * 1000)} l/s go in and ${figure(out * 1000)} l/s come out.`)
-  }
+  const lowest = Math.min(...outlets.flatMap((one) => (one.pressure_pa === null ? [] : [one.pressure_pa])))
+  if (!Number.isFinite(lowest)) return
+  inlets.forEach((one, i) => {
+    if (one.pressure_pa === null || one.pressure_pa <= lowest) return
+    const speed = Math.sqrt((2 * (one.pressure_pa - lowest)) / density)
+    if (speed > MOST_SPEED_MS) {
+      say.error(`inlets[${i}].pressure_pa: ${figure(one.pressure_pa)} Pa over the lowest outlet pressure, ${figure(lowest)} Pa, drives the air at about ${figure(speed)} m/s, past Mach 0.3 (${MOST_SPEED_MS} m/s). Give a lower pressure.`)
+    }
+  })
 }
 
 /** What a flow.json says, and what is wrong with it. `text` is the file's, or null when there is none. */
@@ -375,7 +380,7 @@ export function readFlow(text: string | null): { flow: Flow | null; problems: Bu
     const names = new Set<string>()
     const inlets = readOpenings(file.inlets, 'inlets', faces, names, say)
     const outlets = readOpenings(file.outlets, 'outlets', faces, names, say)
-    holdOpenings(inlets, outlets, say)
+    holdOpenings(inlets, outlets, air.density, say)
     if (built === null && item !== null) say.warning(`no of_build: tunel took the build of ${item} it first solves as the build these faces are of.`)
     if (failed) return { flow: null, problems }
     return { flow: { type: 'through', items, body: body!, of_build: built as number | null, inlets, outlets, air, mesh, ...noted }, problems }

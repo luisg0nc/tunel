@@ -205,25 +205,53 @@ describe('readFlow, through', () => {
       expect(through(file).inlets[0]!.pressure_pa).toBe(80)
     })
 
-    it('flows given at every opening that do not add to zero within 1 percent are refused, with the sums said', () => {
+    it('flows at every opening are no sum to check: only the missing pressure is said', () => {
       const flows = (into: number, out: number) =>
         text({ inlets: [{ name: 'in', faces: ['manifold/air/F1'], flow_m3s: into }], outlets: [{ name: 'left', faces: ['manifold/air/F4'], flow_m3s: out }] })
-      // No pressure anywhere either: both are said.
-      const found = errors(flows(0.0118, 0.0105))
-      expect(found).toContain('flow.json: At least one opening must give a pressure.')
-      const balance = found.find((one) => one.includes('add up'))!
-      expect(balance).toContain('11.8')
-      expect(balance).toContain('10.5')
-      // Within 1 percent the flows are the same; it is the pressure that is missing.
-      expect(errors(flows(0.0118, 0.01175))).toEqual(['flow.json: At least one opening must give a pressure.'])
+      expect(errors(flows(0.0118, 0.0105))).toEqual(['flow.json: At least one opening must give a pressure.'])
     })
 
-    it('several flows are summed on each side', () => {
-      const file = text({
-        inlets: [{ name: 'a', faces: ['manifold/air/F1'], flow_m3s: 0.004 }, { name: 'b', faces: ['manifold/air/F2'], flow_m3s: 0.006 }],
-        outlets: [{ name: 'c', faces: ['manifold/air/F4'], flow_m3s: 0.009 }]
+    it('fixed outflows are fine when the only pressure is at an inlet, and so is one pressure outlet among flows', () => {
+      const flows = text({ ...inlet({ speed_ms: undefined, pressure_pa: 80 }), outlets: [{ name: 'left', faces: ['manifold/air/F4'], flow_m3s: 0.01 }, { name: 'right', faces: ['manifold/air/F5'], flow_m3s: 0.002 }] })
+      expect(through(flows).outlets).toHaveLength(2)
+      const one = text({ outlets: [{ name: 'left', faces: ['manifold/air/F4'], flow_m3s: 0.003 }, { name: 'right', faces: ['manifold/air/F5'], pressure_pa: 0 }] })
+      expect(through(one).outlets).toHaveLength(2)
+    })
+
+    describe('air that would pass Mach 0.3 at an inlet', () => {
+      // 6000 Pa over the lowest outlet pressure is 98.9 m/s in air of 1.225 kg/m3; 7000 Pa is 107 m/s.
+      const driven = (pressure: number, outlets: Array<Record<string, unknown>> = [{ name: 'left', faces: ['manifold/air/F4'], pressure_pa: 0 }]) => text({ ...inlet({ speed_ms: undefined, pressure_pa: pressure }), outlets })
+
+      it('is refused for a pressure inlet, with the speed and the pressure it comes from', () => {
+        const found = errors(driven(7000))
+        expect(found).toHaveLength(1)
+        expect(found[0]).toBe('flow.json: inlets[0].pressure_pa: 7000 Pa over the lowest outlet pressure, 0 Pa, drives the air at about 107 m/s, past Mach 0.3 (102 m/s). Give a lower pressure.')
+        expect(through(driven(6000)).inlets[0]!.pressure_pa).toBe(6000)
       })
-      expect(errors(file).some((one) => one.includes('add up'))).toBe(true)
+
+      it('is held to the air as the file says it, and to the lowest pressure of the outlets that give one', () => {
+        expect(errors(text({ ...inlet({ speed_ms: undefined, pressure_pa: 6000 }), air: { density: 0.5, viscosity: 1.5e-5 } }))[0]).toContain('about 155 m/s')
+        // A lower outlet makes the drop larger; an outlet that gives a flow is no pressure to count.
+        const two = [{ name: 'left', faces: ['manifold/air/F4'], pressure_pa: 0 }, { name: 'right', faces: ['manifold/air/F5'], pressure_pa: -2000 }]
+        expect(errors(driven(6000, two))[0]).toContain('over the lowest outlet pressure, -2000 Pa')
+        const flows = [{ name: 'left', faces: ['manifold/air/F4'], flow_m3s: 0.01 }]
+        expect(through(driven(60000, flows)).inlets[0]!.pressure_pa).toBe(60000)
+      })
+
+      it('is no refusal where the inlet is not above the outlets', () => {
+        expect(through(driven(-5000)).inlets[0]!.pressure_pa).toBe(-5000)
+      })
+
+      it('says each inlet that is too fast', () => {
+        const two = text({
+          inlets: [{ name: 'a', faces: ['manifold/air/F1'], pressure_pa: 8000 }, { name: 'b', faces: ['manifold/air/F2'], pressure_pa: 9000 }],
+          outlets: [{ name: 'left', faces: ['manifold/air/F4'], pressure_pa: 0 }]
+        })
+        const found = errors(two)
+        expect(found).toHaveLength(2)
+        expect(found[0]).toContain('inlets[0]')
+        expect(found[1]).toContain('inlets[1]')
+      })
     })
 
     it('a flow that is not at every opening is no sum to check', () => {
