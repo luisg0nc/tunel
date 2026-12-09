@@ -47,9 +47,37 @@ function isForces(value: unknown): value is Forces {
   return isNumber(forces?.drag_n) && isNumber(forces.lift_n) && isNumber(forces.side_n) && isNumber(forces.cd) && isNumber(forces.cl) && isVec3(forces.centre_mm)
 }
 
+/** A positive whole number. */
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0
+
+/**
+ * Slice 2's three keys: none of them, as a result of slice 1 has it, or all three whole, as the protocol says. A key that
+ * is there and is not what the protocol says makes the whole no result: the engine and tunel then disagree, and it is
+ * told in words rather than drawn from numbers made up.
+ */
+function airKeysRead(result: Partial<KeptResult>): boolean {
+  const { friction, air, lines } = result
+  if (friction === undefined && air === undefined && lines === undefined) return true
+  const box = air?.box_mm
+  return (
+    isNumber(friction?.max_pa) &&
+    Array.isArray(air?.n) &&
+    air.n.length === 3 &&
+    air.n.every(isCount) &&
+    isVec3(box?.min) &&
+    isVec3(box?.max) &&
+    isNumber(air?.speed_max_ms) &&
+    isNumber(air?.cp_min) &&
+    isNumber(air?.cp_max) &&
+    isNumber(lines?.count) &&
+    isNumber(lines?.points)
+  )
+}
+
 function isResult(value: unknown): value is KeptResult {
   const result = value as Partial<KeptResult> | null | undefined
   return (
+    airKeysRead(result ?? {}) &&
     typeof result?.settled === 'string' &&
     isForces(result.forces?.total) &&
     typeof result.forces?.items === 'object' &&

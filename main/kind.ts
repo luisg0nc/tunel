@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import { open, readFile, stat, writeFile } from 'node:fs/promises'
 import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
-import type { BuildAnswer, BuildContext, BuildProblem, Description, ItemInfo, KindDef, Legend, ProjectRef, Ref } from '@molda/sdk'
+import type { Alternate, BuildAnswer, BuildContext, BuildProblem, Description, ItemInfo, KindDef, Legend, ProjectRef, Ref } from '@molda/sdk'
 import { z } from 'zod'
 import { CASES } from './cases'
 import type { TunelCtx } from './context'
@@ -16,7 +16,7 @@ import { EngineFailed } from './engine'
 import { framesOf, buildsOf, dataOf, solvedOf, staleOf } from './solved'
 import { type Stand, standOf } from './frames'
 import { GRACE_S, jobOf, runSeconds } from './job'
-import type { Result } from './protocol'
+import { hasAir, type Result } from './protocol'
 import { moveWatch, REBUILD_NOTE } from './window'
 import { FLOW_FILE, FLOW_MAX_BYTES, type Flow, itemsNamed, readFlow, template } from './study'
 import { meshWords, settledWords, verdictOf } from './words'
@@ -70,16 +70,48 @@ export async function flowOf(item: ItemInfo): Promise<Flow | null> {
 
 // ---- The words. ----
 
+/** The result's colours as a legend's stops. */
+const rampOf = (result: Result): Legend['ramp'] => {
+  const last = result.ramp.length - 1
+  return result.ramp.map((colour, i) => ({ at: i / last, colour }))
+}
+
 function legendOf(result: Result): Legend {
   const { cp_min } = result.pressure
-  const last = result.ramp.length - 1
-  return {
-    label: 'Pressure coefficient',
-    unit: 'Cp',
-    min: cp_min < 1 ? cp_min : 0,
-    max: 1,
-    ramp: result.ramp.map((colour, i) => ({ at: i / last, colour }))
+  return { label: 'Pressure coefficient', unit: 'Cp', min: cp_min < 1 ? cp_min : 0, max: 1, ramp: rampOf(result) }
+}
+
+/** Whether the numbers make a lawful legend: finite, and `min` under `max`. */
+const lawful = (max: number): boolean => Number.isFinite(max) && max > 0
+
+/** A file of the build's folder, as a regular file; not a link or a folder by its name. */
+const there = async (file: string): Promise<boolean> => {
+  try {
+    return (await stat(file)).isFile()
+  } catch {
+    return false
   }
+}
+
+/**
+ * The other contents of a solve of slice 2, each only when its file is in `out` and its numbers make a lawful legend.
+ * A result of slice 1, or a file the engine did not leave, is no alternate and no fault: the page draws what there is.
+ */
+async function alternatesOf(result: Result, out: string): Promise<Alternate[]> {
+  if (!hasAir(result)) return []
+  const ramp = rampOf(result)
+  const wanted: Array<{ name: string; label: string; file: string; legend: Legend; ok: boolean }> = [
+    { name: 'friction', label: 'Friction', file: 'friction.glb', legend: { label: 'Wall shear', unit: 'Pa', min: 0, max: result.friction.max_pa, ramp }, ok: lawful(result.friction.max_pa) },
+    { name: 'lines', label: 'Flow lines', file: 'lines.glb', legend: { label: 'Speed', unit: 'm/s', min: 0, max: result.air.speed_max_ms, ramp }, ok: lawful(result.air.speed_max_ms) }
+  ]
+  const found: Alternate[] = []
+  for (const { name, label, file, legend, ok } of wanted) {
+    const glb = join(out, file)
+    if (!ok || !(await there(glb))) continue
+    const version = createHash('sha256').update(await readFile(glb)).update(JSON.stringify(legend)).digest('hex').slice(0, 16)
+    found.push({ name, label, content: { glb, version, legend } })
+  }
+  return found
 }
 
 /** How far to trust it, as notes to the build: the numbers behind the first word of the verdict. */
@@ -164,11 +196,13 @@ async function answerOf(result: Result, { out, parts, frames, stand, problems }:
   const files = { glb: join(out, 'flow.glb'), refs: join(out, 'flow.refs.json') }
   const legend = legendOf(result)
   const hash = createHash('sha256').update(await readFile(files.glb)).update(await readFile(files.refs)).update(JSON.stringify(legend))
+  const alternates = await alternatesOf(result, out)
   return {
     ok: true,
     verdict: verdictOf(result),
     problems: [...problems, ...trustOf(result)],
     scene: { ...files, version: hash.digest('hex').slice(0, 16), covers: true, legend },
+    ...(alternates.length === 0 ? {} : { alternates }),
     data: dataOf(result, parts, frames, stand)
   }
 }

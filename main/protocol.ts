@@ -55,6 +55,18 @@ export interface Forces {
   centre_mm: Vec3
 }
 
+/** The box of the air `air.bin` samples, as `result.json` says it. Millimetres in the first item's frame. */
+export interface AirInfo {
+  /** The cells along x, y and z: the frame's own axes. */
+  n: [number, number, number]
+  box_mm: { min: Vec3; max: Vec3 }
+  /** The speed the byte 254 stands for, in m/s. */
+  speed_max_ms: number
+  /** The pressure coefficient the bytes 0 and 254 stand for. */
+  cp_min: number
+  cp_max: number
+}
+
 /** What a solve found, as its `result.json` and its end line say it. */
 export interface Result {
   protocol: 1
@@ -74,6 +86,14 @@ export interface Result {
   reference: { area_mm2: number; length_mm: number; measured: boolean }
   forces: { total: Forces; items: Record<string, Forces> }
   pressure: { cp_min: number; cp_max: number }
+  /**
+   * Slice 2's: the three come together, and a result of slice 1 has none of them (`hasAir`). `friction.max_pa` is the wall
+   * shear that the top of `friction.glb`'s colours stands for, `air` is the box of `air.bin`, and `lines` counts what
+   * `lines.glb` draws.
+   */
+  friction?: { max_pa: number }
+  air?: AirInfo
+  lines?: { count: number; points: number }
   /** Colours from the lowest pressure coefficient to the highest. */
   ramp: string[]
   seconds: Record<string, number>
@@ -102,3 +122,10 @@ export interface Stage {
 
 /** The codes an engine's refusal has. */
 export const ENGINE_CODES = ['job', 'surface_open', 'overlap', 'no_solver', 'mesh', 'diverged', 'timeout', 'mach', 'crash'] as const
+
+/** A result of slice 2, with the air's three keys: the files `friction.glb`, `lines.glb`, `probe.bin` and `air.bin` are its. */
+export type WithAir = Result & { friction: { max_pa: number }; air: AirInfo; lines: { count: number; points: number } }
+
+/** Whether the result is one of slice 2: it has the air's three keys. A result of slice 1 has none, and is read as before. */
+export const hasAir = (result: Pick<Result, 'friction' | 'air' | 'lines'>): result is WithAir =>
+  result.friction !== undefined && result.air !== undefined && result.lines !== undefined

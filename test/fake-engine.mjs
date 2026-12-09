@@ -5,7 +5,7 @@
 //   versions   gmsh's version and the solver it found
 //   solve --job <file> --out <dir>
 //              stage lines `surface`, `mesh`, `start`, `solve` (at 0.6) and `read`, then the end line. It writes
-//              flow.glb, flow.refs.json, result.json and run.log into `out`, and a case in the job's `work_dir`, which it
+//              flow.glb, flow.refs.json, friction.glb, lines.glb, probe.bin, air.bin, result.json and run.log into `out`, and a case in the job's `work_dir`, which it
 //              removes once the solve is read (one that fails leaves it, as a run that is cut short does). Nothing else.
 //
 // What a solve answers is no flow at all, but rules a test can work out by hand. With n items, q = 0.5 x density x
@@ -20,11 +20,16 @@
 //   FAKE_TUNEL_NULLS=1         a result with no wall layers: `mesh.layers_share` and `mesh.yplus` are null
 //   FAKE_TUNEL_HANG=solve      a solve never leaves its `solve` stage, until its process is ended or its input closes
 //   FAKE_TUNEL_VERSIONS=no-gmsh|no-solver|foundation|old|no-mpi   what `versions` finds
+//   FAKE_TUNEL_SLICE=1         a result of slice 1: none of the air's files and none of its keys in `result.json`
+//   FAKE_TUNEL_FRICTION_MAX=<pa>   what `friction.max_pa` says (3.2 by default)
+//   FAKE_TUNEL_SPEED_MAX=<m/s>     what `air.speed_max_ms` says (1.5 x the wind by default)
+//   FAKE_TUNEL_NOFILE=<name>   a file of `out` that is left out though the result says it is there (`friction.glb`, ...)
 //   FAKE_TUNEL_SETTLED=settled|nearly|not settled   how a solve says it settled (settled by default)
 
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { RAMP, refsOf, skin } from './glb.mjs'
+import { airBin, airOf, frictionOf, probeBin } from './air.mjs'
+import { RAMP, lineVertices, lines, refsOf, skin } from './glb.mjs'
 
 const env = process.env
 const argv = process.argv.slice(2)
@@ -41,6 +46,9 @@ const SOLVERS = {
   old: { ...SOLVER, version: 'v2312', api: 2312, usable: false, why: 'ESI v2312 is too old: v2406 or newer is needed.' },
   'no-mpi': { ...SOLVER, mpi: false, usable: false, why: 'mpirun was not found.' }
 }
+
+/** The stand-in's flow lines: straight, along x. */
+const LINES = { count: 6, steps: 12 }
 
 const CELLS = { quick: 512_340, normal: 3_000_000, fine: 10_000_000 }
 const MOVED = { settled: 0.004, nearly: 0.03, 'not settled': 0.08 }
@@ -98,6 +106,7 @@ function resultOf(job) {
       items: Object.fromEntries(items.map((id, i) => [id, forces(one, centres[i])]))
     },
     pressure: { cp_min: -1.2, cp_max: 1 },
+    ...(env.FAKE_TUNEL_SLICE === '1' ? {} : { friction: frictionOf(env.FAKE_TUNEL_FRICTION_MAX), air: airOf(speed, env.FAKE_TUNEL_SPEED_MAX), lines: { count: LINES.count, points: lineVertices(LINES) } }),
     ramp: RAMP,
     seconds: { surface: 1, mesh: 1, solve: 1 },
     versions: { solver: SOLVER.version, gmsh: GMSH }
@@ -142,6 +151,15 @@ async function solve(job, out) {
   rmSync(made, { recursive: true, force: true })
   const ids = job.items.map(({ id }) => id)
   writeFileSync(join(out, 'flow.glb'), skin(ids))
+  if (env.FAKE_TUNEL_SLICE !== '1') {
+    const files = {
+      'friction.glb': () => skin(ids, { by: 'shear' }),
+      'lines.glb': () => lines(ids, { ...LINES, speedMax: result.air.speed_max_ms }),
+      'probe.bin': () => probeBin(ids.length, job.wind.speed_ms, job.air.density),
+      'air.bin': () => airBin(job.wind.speed_ms, ids.length)
+    }
+    for (const [name, make] of Object.entries(files)) if (env.FAKE_TUNEL_NOFILE !== name) writeFileSync(join(out, name), make())
+  }
   writeFileSync(join(out, 'flow.refs.json'), `${JSON.stringify(refsOf(ids))}\n`)
   writeFileSync(join(out, 'run.log'), 'Time = 412\nEnd\n')
   writeFileSync(join(out, 'result.json'), `${JSON.stringify(result)}\n`)

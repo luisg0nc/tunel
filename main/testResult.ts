@@ -33,10 +33,16 @@ export const RESULT: Result = {
     items: { body: forces(250.2, -60, [1800, 0, 300]), wing: forces(60, -28, [3900, 0, 900]) }
   },
   pressure: { cp_min: -1.8, cp_max: 1 },
+  friction: { max_pa: 3.2 },
+  air: { n: [96, 48, 48], box_mm: { min: [-4200, -4200, -40], max: [16800, 4200, 4160] }, speed_max_ms: 41, cp_min: -1.8, cp_max: 1 },
+  lines: { count: 120, points: 21_840 },
   ramp: ['#313695', '#74add1', '#e0f3f8', '#fdae61', '#d73027'],
   seconds: { surface: 6, mesh: 140, solve: 260 },
   versions: { solver: 'v2606', gmsh: '4.15.2' }
 }
+
+/** The same solved before slice 2: no friction, no air, no lines. */
+export const SLICE1: Result = (({ friction: _f, air: _a, lines: _l, ...rest }) => rest)(RESULT)
 
 export const FRAMES: Record<string, Frame> = {
   body: { position: [0, 0, 0], rotation: [0, 0, 0] },

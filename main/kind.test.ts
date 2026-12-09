@@ -76,6 +76,67 @@ describe('a good build', () => {
     expect(progress.some((line) => line.startsWith('Solving: iteration 120 of 500'))).toBe(true)
   })
 
+  it('answers the two alternates of slice 2, each with its file and a legend of its numbers', async () => {
+    const { answer, out } = await r.build()
+    expect(answer.alternates).toHaveLength(2)
+    expect(answer.alternates![0]).toMatchObject({
+      name: 'friction',
+      label: 'Friction',
+      content: { glb: join(out, 'friction.glb'), legend: { label: 'Wall shear', unit: 'Pa', min: 0, max: 3.2 } }
+    })
+    expect(answer.alternates![1]).toMatchObject({
+      name: 'lines',
+      label: 'Flow lines',
+      content: { glb: join(out, 'lines.glb'), legend: { label: 'Speed', unit: 'm/s', min: 0, max: 41.7 } }
+    })
+    for (const one of answer.alternates!) {
+      expect(one.content.version).toMatch(/^[0-9a-f]{16}$/)
+      expect(one).not.toHaveProperty('content.refs')
+      expect(one).not.toHaveProperty('content.covers')
+      expect(one.content.legend!.ramp[0]).toEqual({ at: 0, colour: '#313695' })
+      expect(one.content.legend!.ramp.at(-1)).toEqual({ at: 1, colour: '#d73027' })
+    }
+    // Each version is of its own file, and they differ.
+    expect(answer.alternates![0]!.content.version).not.toBe(answer.alternates![1]!.content.version)
+  })
+
+  it('gives each alternate the same version while its file and legend are the same, and a new one when the file is not', async () => {
+    const one = (await r.build()).answer.alternates!.map((a) => a.content.version)
+    const two = (await r.build()).answer.alternates!.map((a) => a.content.version)
+    expect(two).toEqual(one)
+    vi.stubEnv('FAKE_TUNEL_SPEED_MAX', '30')
+    const three = (await r.build()).answer.alternates!.map((a) => a.content.version)
+    expect(three[1]).not.toBe(one[1])
+  })
+
+  it('answers no alternates for a result of slice 1, and its page still draws (Review Focus 2)', async () => {
+    vi.stubEnv('FAKE_TUNEL_SLICE', '1')
+    const { answer, out } = await r.build()
+    expect(answer.ok).toBe(true)
+    expect(answer.alternates ?? []).toEqual([])
+    expect(existsSync(join(out, 'friction.glb'))).toBe(false)
+    expect(answer.scene).toMatchObject({ glb: join(out, 'flow.glb'), covers: true })
+  })
+
+  it('leaves out the alternate whose file is not in the build, and keeps the other', async () => {
+    vi.stubEnv('FAKE_TUNEL_NOFILE', 'friction.glb')
+    expect((await r.build()).answer.alternates!.map((a) => a.name)).toEqual(['lines'])
+    vi.stubEnv('FAKE_TUNEL_NOFILE', 'lines.glb')
+    expect((await r.build()).answer.alternates!.map((a) => a.name)).toEqual(['friction'])
+  })
+
+  it('leaves out friction for a maximum of 0 rather than a legend with min equal to max', async () => {
+    vi.stubEnv('FAKE_TUNEL_FRICTION_MAX', '0')
+    const { answer } = await r.build()
+    expect(answer.ok).toBe(true)
+    expect(answer.alternates!.map((a) => a.name)).toEqual(['lines'])
+  })
+
+  it('leaves out the lines for a top speed of 0, and for one that is not a number a legend can have', async () => {
+    vi.stubEnv('FAKE_TUNEL_SPEED_MAX', '0')
+    expect((await r.build()).answer.alternates!.map((a) => a.name)).toEqual(['friction'])
+  })
+
   it('asks torno for a STEP of each part, of the build it was handed, and writes the job from them', async () => {
     log()
     const { out } = await r.build()

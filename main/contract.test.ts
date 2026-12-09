@@ -12,7 +12,8 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { standOf } from './frames'
 import { jobOf } from './job'
 import { dataOf, resultIn, solvedOf } from './solved'
-import { RESULT } from './testResult'
+import { hasAir } from './protocol'
+import { RESULT, SLICE1 } from './testResult'
 import { readFlow } from './study'
 import { trustWords, verdictOf } from './words'
 
@@ -103,8 +104,14 @@ describe.each([
     expect(result!.protocol).toBe(1)
   })
 
-  it.skipIf(!has(name))('has the keys of what tunel types a result as, at every level', () => {
-    expect(agree(shapeOf(json(name)), shapeOf(RESULT))).toEqual([])
+  // The three keys of slice 2 come together: a fixture of the engine's that has one has all, in the shape tunel types,
+  // and one that has none is a result of slice 1 until the engine's own fixtures are written again.
+  it.skipIf(!has(name))('has the keys of what tunel types a result as, at every level, the air\'s three together', () => {
+    const theirs = json(name)
+    const keys = ['friction', 'air', 'lines'].filter((key) => key in theirs)
+    expect([0, 3]).toContain(keys.length)
+    expect(agree(shapeOf(theirs), shapeOf(keys.length === 3 ? RESULT : SLICE1))).toEqual([])
+    if (keys.length === 3) expect(hasAir(theirs)).toBe(true)
   })
 
   it.skipIf(!has(name))('is said in words, kept in a record and read back', async () => {

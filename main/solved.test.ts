@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BuildRecord } from '@molda/sdk'
 import { afterAll, describe, expect, it } from 'vitest'
+import { hasAir } from './protocol'
 import { dataOf, DATA_BYTES, resultIn, solvedOf, staleOf } from './solved'
-import { FRAMES, RESULT, STAND } from './testResult'
+import { FRAMES, RESULT, SLICE1, STAND } from './testResult'
 
 const root = mkdtempSync(join(tmpdir(), 'molda-tunel-solved-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -59,6 +60,47 @@ describe('a result with no wall layers', () => {
     expect((await resultIn(out))!.mesh.yplus).toBeNull()
     writeFileSync(join(out, 'result.json'), JSON.stringify({ ...bare, mesh: { ...bare.mesh, layers_share: 'most' } }))
     expect(await resultIn(out)).toBeNull()
+  })
+})
+
+describe('a result of slice 2 and one of slice 1', () => {
+  const write = async (name: string, result: unknown) => {
+    const out = join(root, name)
+    mkdirSync(out)
+    writeFileSync(join(out, 'result.json'), JSON.stringify(result))
+    return resultIn(out)
+  }
+
+  it('has the air when all three of its keys are there, and a result of slice 1 has none of them', () => {
+    expect(hasAir(RESULT)).toBe(true)
+    expect(hasAir(SLICE1)).toBe(false)
+    expect(hasAir({ ...SLICE1, friction: { max_pa: 3 } })).toBe(false)
+  })
+
+  it('reads a result of slice 1 as it did, and keeps the three keys of one of slice 2', async () => {
+    expect(hasAir((await write('one', SLICE1))!)).toBe(false)
+    expect(hasAir((await write('two', RESULT))!)).toBe(true)
+  })
+
+  it('keeps the air in a record, and reads a record of slice 1', () => {
+    const kept = solvedOf(record(JSON.parse(JSON.stringify(dataOf(RESULT, {}, FRAMES, STAND)))))!
+    expect(hasAir(kept.result)).toBe(true)
+    expect(kept.result.air!.n).toEqual([96, 48, 48])
+    expect(hasAir(solvedOf(record(JSON.parse(JSON.stringify(dataOf(SLICE1, {}, FRAMES, STAND)))))!.result)).toBe(false)
+  })
+
+  it.each([
+    ['a friction with no maximum', { friction: {} }],
+    ['an air whose cells are not three', { air: { ...RESULT.air, n: [96, 48] } }],
+    ['an air whose box has a NaN edge', { air: { ...RESULT.air, box_mm: { min: [0, 0, null], max: [1, 1, 1] } } }],
+    ['lines that are a count and no points', { lines: { count: 3 } }]
+  ])('is no result for %s: a key that is there is held to what the protocol says', async (name, change) => {
+    expect(await write(`bad-${name.replace(/\W/g, '-')}`, { ...RESULT, ...change })).toBeNull()
+  })
+
+  it('is no result for one with only some of the three keys', async () => {
+    const { air: _air, ...partial } = RESULT
+    expect(await write('partial', partial)).toBeNull()
   })
 })
 

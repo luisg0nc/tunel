@@ -199,7 +199,7 @@ describe('solve', () => {
     expect(result.reference).toEqual({ area_mm2: 20_000, length_mm: 100, measured: true })
     expect(result.ramp.length).toBeGreaterThan(2)
     expect(JSON.parse(readFileSync(join(out, 'result.json'), 'utf8'))).toEqual(result)
-    expect(readdirSync(out).sort()).toEqual(['flow.glb', 'flow.refs.json', 'result.json', 'run.log'])
+    expect(readdirSync(out).sort()).toEqual(['air.bin', 'flow.glb', 'flow.refs.json', 'friction.glb', 'lines.glb', 'probe.bin', 'result.json', 'run.log'])
     expect(JSON.parse(readFileSync(join(out, 'flow.refs.json'), 'utf8'))).toEqual({ format: 1, nodes: { body: 'body', wing: 'wing' }, ranges: [] })
     expect(logged()).toMatchObject([{ argv: ['solve', '--job', file, '--out', out], job }])
   })
@@ -225,7 +225,7 @@ describe('solve', () => {
     await engine.solve(file, out, () => {}, never)
     expect(readdirSync(folder).sort()).toEqual([...before, 'cases', 'log.jsonl'].sort())
     expect(readdirSync(join(folder, 'cases'))).toEqual([])
-    expect(readdirSync(out).sort()).toEqual(['flow.glb', 'flow.refs.json', 'result.json', 'run.log'])
+    expect(readdirSync(out).sort()).toEqual(['air.bin', 'flow.glb', 'flow.refs.json', 'friction.glb', 'lines.glb', 'probe.bin', 'result.json', 'run.log'])
   })
 
   it('leaves its case in work_dir when it fails, as a run that is cut short does, and nothing in --out', async () => {
