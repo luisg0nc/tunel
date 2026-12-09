@@ -5,8 +5,8 @@ import type { ItemInfo, ProjectRef, ToolDef } from '@molda/sdk'
 import { z } from 'zod'
 import type { TunelCtx } from '../context'
 import { flowOf } from '../kind'
-import { buildsOf, outOfDate, solvedOf, studiesOf } from '../solved'
-import { figure, kmh, liftWords, SETTLED } from '../words'
+import { buildsOf, outOfDate, outOfDateThrough, solvedOf, studiesOf, throughOf } from '../solved'
+import { countWords, figure, flowIn, kmh, liftWords, SETTLED } from '../words'
 
 const input = { part: z.string().max(40).optional().describe("A torno part's id: only the studies that put it in the air.") }
 
@@ -14,6 +14,20 @@ const input = { part: z.string().max(40).optional().describe("A torno part's id:
 async function lineOf(ctx: TunelCtx, project: ProjectRef, study: ItemInfo): Promise<{ parts: string[]; line: string }> {
   const { newest, good } = buildsOf(ctx, project, study.id)
   const solved = solvedOf(good)
+  const through = solved ? null : throughOf(good)
+  if (good && through) {
+    const { result, parts } = through
+    const found = [
+      Object.entries(parts).map(([id, build]) => `${id} #${build}`).join(', '),
+      SETTLED[result.settled].toLowerCase(),
+      `${figure(result.drop_pa)} Pa lost at ${figure(flowIn(result.openings) * 1000)} l/s`,
+      countWords(result.openings),
+      `${result.mesh.name} mesh`
+    ].join('; ')
+    const old = outOfDateThrough(ctx, project, study.id)
+    const failed = newest === good ? '' : ` #${newest!.number} failed: ${newest!.verdict}`
+    return { parts: Object.keys(parts), line: `${study.id}: ${found} (${study.id} #${good.number}).${old === null ? '' : ` Out of date: ${old}.`}${failed}` }
+  }
   if (!good || !solved) {
     const flow = await flowOf(study)
     const failed = newest ? ` #${newest.number} failed: ${newest.verdict}` : ''

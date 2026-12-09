@@ -2,15 +2,35 @@
 // the project has moved on since. They hear of builds from the app (`UiHost.builds.on`), and of a move of an item from
 // `moveWatch`, and ask again. The panel also builds the study again when its Build again asks.
 
-import type { Frame, ProjectRef } from '@molda/sdk'
+import type { BuildRecord, Frame, ProjectRef, Vec3 } from '@molda/sdk'
 import { z } from 'zod'
 import type { TunelCtx } from './context'
 import { framesDiffer } from './frames'
-import { buildsOf, framesOf, outOfDate, solvedOf, type Solved } from './solved'
-import { trustWords, verdictOf } from './words'
+import { buildsOf, framesOf, outOfDate, outOfDateThrough, solvedOf, throughOf, type OpeningPlace, type Solved, type SolvedThrough } from './solved'
+import { throughTrustWords, throughVerdictOf, trustWords, verdictOf } from './words'
 
 /** What a study's record says of a build asked for with nothing changed, from the panel or from `tunel_rebuild`. */
 export const REBUILD_NOTE = 'built again as it is'
+
+/** What the window is told of a build of air through a part: the numbers, where the openings are, and the legend. */
+export interface ThroughDrawn {
+  build: number
+  verdict: string
+  /** The result as the record keeps it, without the colours. */
+  result: SolvedThrough['result']
+  parts: SolvedThrough['parts']
+  /** Where each opening is in the part's frame, which the layer's arrows stand at. */
+  places: OpeningPlace[]
+  /** The colours of the pressure legend, lowest first, and its range in Pa: what the cut's plane is coloured with. */
+  ramp: string[]
+  legend: { min: number; max: number }
+  /** What the cut lies along: the frame's up, and the way the air comes in at the first inlet. */
+  up: Vec3
+  direction: Vec3
+  views: Array<{ name: string; label: string }>
+  trust: string[]
+  newest: boolean
+}
 
 export interface FlowShown {
   /** The build asked for, if it is a good one with a result; null for none. */
@@ -38,6 +58,8 @@ export interface FlowShown {
     /** Whether it is the study's newest good build. */
     newest: boolean
   } | null
+  /** Set for a build of air through a part, whose `drawn` is then null: an outside study's reply has no such key. */
+  through?: ThroughDrawn
   /** Why the newest good build is not of the project as it is; null while it is, and for any other build. */
   outOfDate: string | null
 }
@@ -49,8 +71,10 @@ export function told(ctx: TunelCtx, project: ProjectRef, study: string, build: n
   const { good } = buildsOf(ctx, project, study)
   const record = ctx.host.builds.latest(project, study, 1000).find((one) => one.status === 'ok' && one.number === build)
   const solved = solvedOf(record)
+  const newest = good?.number === record?.number
+  const through = solved ? null : throughOf(record)
+  if (record && through) return { drawn: null, through: throughDrawn(record, through, newest), outOfDate: newest ? outOfDateThrough(ctx, project, study) : null }
   if (!record || !solved) return { drawn: null, outOfDate: null }
-  const newest = good?.number === record.number
   return {
     drawn: {
       build: record.number,
@@ -67,6 +91,27 @@ export function told(ctx: TunelCtx, project: ProjectRef, study: string, build: n
       newest
     },
     outOfDate: newest ? outOfDate(ctx, project, study, solved) : null
+  }
+}
+
+function throughDrawn(record: BuildRecord, solved: SolvedThrough, newest: boolean): ThroughDrawn {
+  const { pressure } = solved.result
+  const legend = record.scene?.legend
+  // The air comes in against the way the first inlet faces out of the part.
+  const inlet = solved.places.find((one) => one.kind === 'inlet' && one.normal !== null)
+  return {
+    build: record.number,
+    verdict: throughVerdictOf(solved.result),
+    result: solved.result,
+    parts: solved.parts,
+    places: solved.places,
+    ramp: legend?.ramp.map((stop) => stop.colour) ?? [],
+    legend: { min: legend?.min ?? pressure.min_pa, max: legend?.max ?? pressure.max_pa },
+    up: [0, 0, 1],
+    direction: inlet ? (inlet.normal!.map((n) => -n + 0) as Vec3) : [1, 0, 0],
+    views: (record.alternates ?? []).map(({ name, label }) => ({ name, label })),
+    trust: throughTrustWords(solved.result),
+    newest
   }
 }
 

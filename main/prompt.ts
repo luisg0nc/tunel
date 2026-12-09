@@ -5,14 +5,21 @@
 import type { ItemInfo, ProjectRef } from '@molda/sdk'
 import type { TunelCtx } from './context'
 import { flowOf } from './kind'
-import { buildsOf, outOfDate, solvedOf, studiesOf } from './solved'
-import { figure, kmh, liftWords, SETTLED } from './words'
+import { buildsOf, outOfDate, outOfDateThrough, solvedOf, studiesOf, throughOf } from './solved'
+import { figure, flowIn, kmh, liftWords, SETTLED } from './words'
 
 const MOST_LINES = 5
 
 async function studyLine(ctx: TunelCtx, project: ProjectRef, study: ItemInfo): Promise<string> {
   const { newest, good } = buildsOf(ctx, project, study.id)
   const solved = solvedOf(good)
+  const through = solved ? null : throughOf(good)
+  if (good && through) {
+    const { result, parts } = through
+    const old = outOfDateThrough(ctx, project, study.id)
+    const found = `${SETTLED[result.settled].toLowerCase()}, ${figure(result.drop_pa)} Pa lost at ${figure(flowIn(result.openings) * 1000)} l/s, ${result.mesh.name} (#${good.number})`
+    return `${study.id} (${Object.keys(parts).join(', ')}): ${old === null ? found : `out of date (${old}), was ${found}`}${newest === good ? '' : `; #${newest!.number} failed`}`
+  }
   if (!good || !solved) {
     const items = (await flowOf(study))?.items ?? []
     const failed = newest?.status === 'failed' ? `, #${newest.number} failed` : ''

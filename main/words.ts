@@ -94,7 +94,8 @@ export const SLOW_REYNOLDS = 4000
 /** How much of an opening may have air going the other way before it is said (a share of its area). */
 export const BACK_SHARE = 0.05
 
-const flowIn = (openings: Array<Pick<OpeningResult, 'kind' | 'flow_m3s'>>): number => openings.filter((one) => one.kind === 'inlet').reduce((sum, one) => sum + one.flow_m3s, 0)
+/** What flows into the air, m3/s: the inlets' flows added. */
+export const flowIn = (openings: Array<Pick<OpeningResult, 'kind' | 'flow_m3s'>>): number => openings.filter((one) => one.kind === 'inlet').reduce((sum, one) => sum + one.flow_m3s, 0)
 
 /** "Settled: 58.7 Pa lost at 11.8 l/s (quick). Good for comparing, not for a final number." */
 export function throughVerdictOf(result: Pick<ThroughResult, 'settled' | 'drop_pa' | 'openings' | 'mesh'>): string {
@@ -118,3 +119,18 @@ export const backFlowWords = ({ openings }: Pick<ThroughResult, 'openings'>): st
 /** All of how far to trust a through result, in the order a person needs it. */
 export const throughTrustWords = (result: Pick<ThroughResult, 'settled' | 'residuals' | 'drop_moved' | 'mesh' | 'reynolds' | 'openings'>): string[] =>
   [throughSettledWords(result), slowFlowWords(result.reynolds), ...backFlowWords(result), meshWords(result), ...(result.mesh.name === 'quick' ? [FOR_COMPARING] : [])].filter((one): one is string => one !== null)
+
+/** "in (inlet): 0.6 l/s at 6 m/s, static 37.9 Pa, total 60 Pa, 50 percent of what leaves, air back over 2 percent of it": one opening. */
+export function openingWords(one: OpeningResult, split: Record<string, number>): string {
+  const share = one.kind === 'outlet' && Object.hasOwn(split, one.name) ? `, ${figure(split[one.name]! * 100)} percent of what leaves` : ''
+  return `${one.name} (${one.kind}): ${figure(one.flow_m3s * 1000)} l/s at ${figure(one.speed_ms)} m/s, static ${figure(one.pressure_pa)} Pa, total ${figure(one.total_pa)} Pa${share}, air back over ${figure(one.back_share * 100)} percent of it`
+}
+
+/** How many of each, as "1 inlet, 2 outlets". */
+export function countWords(openings: Array<Pick<OpeningResult, 'kind'>>): string {
+  const count = (kind: string, one: string): string => {
+    const n = openings.filter((opening) => opening.kind === kind).length
+    return `${n} ${one}${n === 1 ? '' : 's'}`
+  }
+  return `${count('inlet', 'inlet')}, ${count('outlet', 'outlet')}`
+}

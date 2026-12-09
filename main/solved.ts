@@ -235,6 +235,15 @@ export function throughOf(record: BuildRecord | undefined): SolvedThrough | null
   return placed ? { type: THROUGH_ID, result: data.result, parts: data.parts, places: data.places } : null
 }
 
+/**
+ * Why a through study's newest good build is not of the project as it is, in words; null while it is. Only a part that
+ * built since counts (`BuildState.behind`): the air through a part is the same wherever the part stands.
+ */
+export function outOfDateThrough(ctx: TunelCtx, project: ProjectRef, study: string): string | null {
+  const behind = ctx.host.builds.state(project, study).behind ?? []
+  return behind.length === 0 ? null : `${behind.join(', ')} built since`
+}
+
 /** `result.json` of a through build's folder, whole, the colours' ramp included; null when it is not there or is no result. */
 export async function throughResultIn(out: string | null): Promise<ThroughResult | null> {
   if (out === null) return null

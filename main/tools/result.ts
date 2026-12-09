@@ -1,13 +1,14 @@
 // `tunel_result`: what a study's newest good build found, in lines: whether it is of the project as it is, the
 // conditions, the forces on each item and in all, how well it settled and what it was solved on.
 
-import type { Frame, ProjectRef, ToolDef, ToolReply } from '@molda/sdk'
+import type { BuildRecord, Frame, ProjectRef, ToolDef, ToolReply } from '@molda/sdk'
 import { z } from 'zod'
 import type { TunelCtx } from '../context'
 import { pointInProject } from '../frames'
-import { buildsOf, outOfDate, solvedOf, studiesOf } from '../solved'
+import { buildsOf, outOfDate, outOfDateThrough, solvedOf, studiesOf, throughOf } from '../solved'
 import type { Forces } from '../protocol'
-import { aheadWords, figure, groundWords, kmh, liftWords, SETTLED, SIDE_WORDS, signed, wallWords, wayWords } from '../words'
+import type { SolvedThrough } from '../solved'
+import { aheadWords, figure, flowIn, groundWords, kmh, liftWords, meshWords, openingWords, SETTLED, SIDE_WORDS, signed, throughTrustWords, wallWords, wayWords } from '../words'
 
 const input = { study: z.string().max(40).describe('The id of the study.') }
 
@@ -20,6 +21,30 @@ function forceWords(name: string, f: Forces, first: Frame): string {
   return `${name}: drag ${figure(f.drag_n)} N (cd ${figure(f.cd)}), ${word} ${figure(n)} N (cl ${figure(f.cl)}), side ${signed(f.side_n)} N, acts at (${at.map((v) => figure(v)).join(', ')}) mm`
 }
 
+/** What a build of air through a part found, in lines. */
+function throughLines(ctx: TunelCtx, project: ProjectRef, id: string, newest: BuildRecord, good: BuildRecord, solved: SolvedThrough): string[] {
+  const { result: r, parts } = solved
+  const old = outOfDateThrough(ctx, project, id)
+  const built = Object.entries(parts).map(([item, build]) => `${item} #${build}`).join(', ')
+  const trust = throughTrustWords(r).filter((line) => !line.startsWith('Mesh ') && !line.startsWith('Good for comparing') && !line.startsWith(SETTLED[r.settled]))
+  return [
+    ...(newest === good ? [] : [`${id} #${newest.number} failed: ${newest.verdict}`]),
+    `${id} #${good.number} solved ${built}.`,
+    old === null ? 'It is of the project as it is.' : `It is out of date: ${old}. Ask the person before building it again, unless it is a quick study.`,
+    `${SETTLED[r.settled]}: the residuals ended at ${Object.entries(r.residuals).map(([k, v]) => `${k} ${figure(v)}`).join(', ')}, and the pressure drop moved ${figure(r.drop_moved * 100)} percent over the last fifth of the ${r.iterations} iterations.`,
+    ...(r.settled === 'settled' ? [] : [throughTrustWords(r)[0]!]),
+    `Pressure drop ${figure(r.drop_pa)} Pa: the inlets' flow-weighted total pressure less the outlets'.`,
+    `Flow in ${figure(flowIn(r.openings) * 1000)} l/s. Reynolds number at the inlet ${figure(r.reynolds)}.`,
+    'Openings: flows are positive into the air at an inlet and out of it at an outlet; pressures are gauge.',
+    ...r.openings.map((one) => openingWords(one, r.split)),
+    ...trust,
+    `Pressure on the walls from ${figure(r.pressure.min_pa)} to ${figure(r.pressure.max_pa)} Pa. Solver ${r.versions.solver}.`,
+    meshWords(r),
+    ...(r.mesh.name === 'quick' ? ['A quick mesh is for comparing one study with another, not for a final number.'] : []),
+    'Not modelled: heat, compressible flow, unsteady flow and fans or other moving parts.'
+  ]
+}
+
 async function result(ctx: TunelCtx, project: ProjectRef, id: string): Promise<ToolReply> {
   const studies = studiesOf(ctx, project).map((one) => one.id)
   if (!studies.includes(id)) return refused(`${id} is not a study. Studies: ${studies.join(', ') || 'none'}.`)
@@ -27,7 +52,11 @@ async function result(ctx: TunelCtx, project: ProjectRef, id: string): Promise<T
   if (!newest) return refused(`${id} has not been solved yet: it has no build.`)
   if (!good) return refused(`${id} has no good build. #${newest.number} failed: ${newest.verdict}`)
   const solved = solvedOf(good)
-  if (!solved) return refused(`What ${id} #${good.number} solved cannot be read.`)
+  if (!solved) {
+    const through = throughOf(good)
+    if (!through) return refused(`What ${id} #${good.number} solved cannot be read.`)
+    return { text: throughLines(ctx, project, id, newest, good, through).join('\n') }
+  }
 
   const { result: r, parts, dropped } = solved
   // The first item's frame, as it was solved: what the engine's points are in. A record that kept none has none to turn by.
