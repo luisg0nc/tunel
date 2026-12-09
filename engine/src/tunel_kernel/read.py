@@ -91,6 +91,38 @@ def forces(folder: Path) -> dict[str, np.ndarray]:
     return found
 
 
+def series(folder: Path, base: str = "surfaceFieldValue") -> dict[str, np.ndarray]:
+    """What a function object that writes a row an iteration wrote, all its time folders in order: each column by the
+    name its header gives it after `Time`, whole (`sum(phi)`, `areaAverage(p)`)."""
+    columns: list[str] | None = None
+    rows: list[list[float]] = []
+    for time in _times(folder):
+        path = _file(time, base)
+        if path is None:
+            continue
+        names: list[str] | None = None
+        for line in path.read_text(errors="replace").splitlines():
+            if line.startswith("#"):
+                words = line[1:].split()
+                if words and words[0] == "Time":
+                    names = words
+                continue
+            words = line.split()
+            if names and len(words) == len(names):
+                try:
+                    rows.append([float(word) for word in words])
+                except ValueError:
+                    continue
+        if names and columns is None:
+            columns = names
+        elif names and names != columns:
+            raise ValueError(f"{path} names other columns than the file before it")
+    if columns is None:
+        raise ValueError(f"no {base} file under {Path(folder).name}")
+    table = np.array(rows, dtype=float).reshape(-1, len(columns))
+    return {name: table[:, i] for i, name in enumerate(columns)}
+
+
 def _tokens(text: str):
     for line in text.splitlines():
         yield from line.split()

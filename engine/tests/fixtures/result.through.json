@@ -1,0 +1,116 @@
+{
+  "protocol": 1,
+  "type": "through",
+  "settled": "settled",
+  "residuals": {
+    "U": 5e-05,
+    "p": 5e-05,
+    "omega": 5e-05,
+    "k": 5e-05
+  },
+  "drop_moved": 0.0,
+  "iterations": 150,
+  "mesh": {
+    "name": "quick",
+    "cells": 512340,
+    "layers_share": 0.8,
+    "yplus": {
+      "min": 2.0,
+      "mean": 11.0,
+      "max": 40.0
+    }
+  },
+  "openings": [
+    {
+      "name": "in",
+      "kind": "inlet",
+      "area_mm2": 1600.0,
+      "flow_m3s": 0.0096,
+      "speed_ms": 6.0,
+      "pressure_pa": 45.47,
+      "total_pa": 62.7,
+      "back_share": 0.0
+    },
+    {
+      "name": "left",
+      "kind": "outlet",
+      "area_mm2": 1600.0,
+      "flow_m3s": 0.004992,
+      "speed_ms": 3.12,
+      "pressure_pa": 0.0,
+      "total_pa": 4.0,
+      "back_share": 0.0
+    },
+    {
+      "name": "right",
+      "kind": "outlet",
+      "area_mm2": 1600.0,
+      "flow_m3s": 0.004608,
+      "speed_ms": 2.88,
+      "pressure_pa": 0.0,
+      "total_pa": 4.0,
+      "back_share": 0.0
+    }
+  ],
+  "drop_pa": 58.7,
+  "split": {
+    "left": 0.52,
+    "right": 0.48
+  },
+  "pressure": {
+    "min_pa": -5.0,
+    "max_pa": 54.79
+  },
+  "speed_max_ms": 6.0,
+  "reynolds": 16000,
+  "ramp": [
+    "#00224e",
+    "#19366f",
+    "#434e6c",
+    "#5c606e",
+    "#747475",
+    "#8f8978",
+    "#ada075",
+    "#d0bb66",
+    "#fee838"
+  ],
+  "seconds": {
+    "surface": 0.1,
+    "mesh": 0.0,
+    "solve": 0.2
+  },
+  "versions": {
+    "solver": "v2606",
+    "gmsh": "4.15.2"
+  },
+  "friction": {
+    "max_pa": 0.6125
+  },
+  "air": {
+    "n": [
+      48,
+      48,
+      10
+    ],
+    "box_mm": {
+      "min": [
+        0.0,
+        -80.0,
+        -0.833333
+      ],
+      "max": [
+        200.0,
+        120.0,
+        40.8333
+      ]
+    },
+    "speed_max_ms": 6.0,
+    "cp_min": 0.611458,
+    "cp_max": 58.0885,
+    "p_unit": "Pa"
+  },
+  "lines": {
+    "count": 60,
+    "points": 2850
+  }
+}

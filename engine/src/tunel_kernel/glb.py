@@ -197,7 +197,8 @@ def _skin_nodes(skins: Sequence[Skin], values: Sequence[np.ndarray], low: float,
 
 
 def write(skins: Sequence[Skin], low: float, high: float, ramp: Sequence[str], out: Path) -> None:
-    """Writes `flow.glb` and `flow.refs.json` into `out`: the skins coloured by pressure coefficient, `low` to `high`."""
+    """Writes `flow.glb` and `flow.refs.json` into `out`: the skins coloured by their pressure (a coefficient, or Pa of a
+    through study), `low` to `high`."""
     (out / "flow.glb").write_bytes(_glb(_skin_nodes(skins, [s.cp for s in skins], low, high, ramp), [_unlit()]))
     refs = {"format": 1, "nodes": {skin.id: skin.id for skin in skins}, "ranges": []}
     (out / "flow.refs.json").write_text(json.dumps(refs))

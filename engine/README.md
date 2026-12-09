@@ -38,16 +38,19 @@ One process for each op: `python -m tunel_kernel <op> [args]`. Every line on std
 A stage line is `{ "event": "stage", "stage": "surface" | "mesh" | "start" | "solve" | "read", "line": string,
 "fraction": number }`. `fraction` runs from 0 to 1 over the whole solve: the surface to 0.05, the mesh to 0.3, the start
 to 0.35, the solve to 0.95 and the reading to 1. During the solve the line reads "Solving: iteration 12 of 500, drag
-310 N". A line is sent at most every half second, and at once for a new stage.
+310 N", or of a through study "Solving: iteration 12 of 500, drop 58.7 Pa" once every opening has said its flow and
+total pressure. A line is sent at most every half second, and at once for a new stage.
 
 The end line is `{ "ok": true, "result": Result }` or `{ "ok": false, "code": string, "message": string, "at": stage }`.
 
 | Code | When |
 |---|---|
 | `job` | `job.json` cannot be read or breaks a rule below, or the arguments name no op |
-| `mach` | the wind is past Mach 0.3 (about 103 m/s) |
+| `mach` | the wind, or an inlet's speed, is past Mach 0.3 (about 103 m/s) |
 | `no_solver` | no install was found, or the one found cannot be run (said before anything is made) |
-| `surface_open` | an item's surface is not closed (naming the items) |
+| `surface_open` | an item's surface is not closed (naming the items; of a through study, the middle of the hole) |
+| `openings` | of a through study: a face of an opening matches no face of the body, or several, or one that another opening has; every face is named, so there is no wall; or no air went through any opening |
+| `inside` | of a through study: no point inside the body was found in from the first inlet |
 | `overlap` | two items share volume, or the ground cuts through an item (naming them) |
 | `mesh` | gmsh could not make an item's surface, the mesher failed, or the mesh failed its check |
 | `diverged` | the solver's residuals ran away or it hit a floating point fault: it is stopped at once |
@@ -97,6 +100,50 @@ second (more only while the disk deletes a large case). What a kill cuts short, 
   `case-*` there, which only a run that was killed leaves, since one solve runs at a time; it touches no other name
   there, and follows no link.
 
+## The job, through
+
+A study of `type: "through"` is of the air inside one body: a duct, a manifold, a shroud, drawn as the solid the air
+fills. It comes in by its inlets and leaves by its outlets, each a set of the body's faces; every other face is wall.
+
+```json
+{
+  "protocol": 1,
+  "type": "through",
+  "items": [
+    { "id": "manifold", "step": "/work/manifold/air.step", "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }
+  ],
+  "openings": [
+    { "name": "in", "kind": "inlet", "speed_ms": 6, "flow_m3s": null, "pressure_pa": null,
+      "faces": [{ "ref": "manifold/air/F1", "area": 1600, "centre": [0, 20, 20], "normal": [-1, 0, 0] }] },
+    { "name": "left", "kind": "outlet", "speed_ms": null, "flow_m3s": null, "pressure_pa": 0,
+      "faces": [{ "ref": "manifold/air/F4", "area": 1600, "centre": [180, -80, 20], "normal": [0, -1, 0] }] },
+    { "name": "right", "kind": "outlet", "speed_ms": null, "flow_m3s": null, "pressure_pa": 0,
+      "faces": [{ "ref": "manifold/air/F5", "area": 1600, "centre": [180, 120, 20], "normal": [0, 1, 0] }] }
+  ],
+  "air": { "density": 1.225, "viscosity": 1.5e-5 },
+  "mesh": "quick",
+  "threads": 8,
+  "run_s": 14100,
+  "solver_dir": null,
+  "work_dir": "/work/cache/tunel/solves"
+}
+```
+
+- `items` is one item, its `step` the body alone, with the identity `matrix`. `wind`, `up`, `ground` and `reference`
+  are refused here, as `openings` is in an outside study.
+- `openings`: 1 to 8 inlets and 1 to 8 outlets, each name once and 1 to 40 characters. An inlet gives exactly one of
+  `speed_ms` (over 0, along its inward normal), `flow_m3s` (over 0, in) or `pressure_pa` (total, gauge). An outlet gives
+  exactly one of `pressure_pa` (static, gauge) or `flow_m3s` (over 0, out). The others are null. At least one opening
+  gives a pressure.
+- `faces`: 1 to 32 to an opening, no ref in two. Each is what torno answers of the face: `area` in mm², `centre` in mm
+  and, of a plane, its outward unit `normal`; of any other face `normal` is null and `box` is `{ "min", "max" }` in mm.
+  The engine sorts the body's triangles to them by gmsh's face of each, matching a plane by area, normal and centre
+  and another face by area, box and a point on it, within the tolerances of limite's `faces.py` (a hundredth of the
+  area, 2 degrees, 0.05 mm or a thousandth of the body, and for a curved face a hundredth of its box's diagonal more).
+  A face that matches none, or several, or one another opening has, is `openings`, naming the ref and the opening.
+- The body must be closed: an edge of the wall that borders only one triangle and no opening is a hole, which is
+  `surface_open` with its middle.
+
 ## The result
 
 `result.json`, and the `result` of the end line:
@@ -142,6 +189,43 @@ second (more only while the disk deletes a large case). What a kill cuts short, 
   the counts, the box in mm, the most speed in m/s and the range of pressure coefficient in the air (the ramp of
   `lines.glb` runs from 0 to `speed_max_ms`). `lines` counts the flow lines of `lines.glb` and their points.
 
+## The result, through
+
+```json
+{ "protocol": 1, "type": "through",
+  "settled": "settled", "residuals": { "p": 8e-5, "U": 3e-5, "k": 2e-5, "omega": 1e-5 }, "drop_moved": 0.004,
+  "iterations": 412,
+  "mesh": { "name": "quick", "cells": 512340, "layers_share": 0.82, "yplus": { "min": 2, "mean": 11, "max": 40 } },
+  "openings": [{ "name": "in", "kind": "inlet", "area_mm2": 1600, "flow_m3s": 0.0096, "speed_ms": 6.0,
+                 "pressure_pa": 41.2, "total_pa": 63.2, "back_share": 0.0 }, "..."],
+  "drop_pa": 58.7, "split": { "left": 0.52, "right": 0.48 },
+  "pressure": { "min_pa": -12.0, "max_pa": 63.5 }, "speed_max_ms": 11.4, "reynolds": 16000,
+  "ramp": ["#00224e", "..."], "seconds": { "surface": 6, "mesh": 140, "solve": 260 },
+  "versions": { "solver": "v2606", "gmsh": "4.15.2" }, "friction": { "max_pa": 0.6 },
+  "air": { "n": [48, 48, 10], "box_mm": { "min": [0, -80, -0.8], "max": [200, 120, 40.8] },
+           "speed_max_ms": 11.4, "cp_min": -12.0, "cp_max": 63.5, "p_unit": "Pa" },
+  "lines": { "count": 60, "points": 2850 } }
+```
+
+It has no `wind`, `up`, `ground`, `reference` or `forces`; `layers_share` and `yplus` are its only keys that may be null.
+
+- `openings`, in the job's order: `area_mm2` is the sum of its faces' areas as the job gives them. `flow_m3s` is the
+  mean over the last fifth of the iterations of the flow through it, positive into the air at an inlet and out of it at
+  an outlet, and `speed_ms` that over the area. `pressure_pa` and `total_pa` are the static and total pressure (gauge,
+  with the job's density) averaged over its area. `back_share` is the share of its area where the air goes the other
+  way (out at an inlet, in at an outlet), at the last iteration.
+- `drop_pa` is the inlets' total pressure, each weighed by its flow, less the outlets', the same way. `split` is each
+  outlet's share of what leaves. `reynolds` is of the inlets: the mean speed times the hydraulic diameter (4 area over
+  the length round the opening) over the viscosity, weighed by flow, a whole number.
+- `settled` is as outside, with `drop_moved` (the spread of the drop over the last fifth, over its mean) for
+  `drag_moved`, and is never better than `nearly` where any `back_share` is over 0.05 or the flows in and out differ by
+  more than 1 percent of the larger. A solve with no flow at any opening (under 1e-9 m³/s) fails with `openings`:
+  "No air went through: an opening may be closed off or not named."
+- `pressure` is the range of the static pressure on the wall in Pa, as the solver wrote it, and `ramp` runs over it.
+  `speed_max_ms` is the most speed in the air, as `air.speed_max_ms`.
+- `air` is `air.bin`'s header as outside, and `"p_unit": "Pa"`: its second plane, and `cp_min` and `cp_max`, are of
+  the pressure in Pa. An outside result has no `p_unit`, and a reader takes one without it as the pressure coefficient.
+
 ## The out folder
 
 What stays after a solve: `flow.glb`, `flow.refs.json`, `friction.glb`, `lines.glb`, `probe.bin`, `air.bin`,
@@ -161,7 +245,7 @@ grid as fine as keeps the study under that count, each value the mean of those m
   `air.speed_max_ms`. With no flow line, `lines` is a node with no mesh. Millimetres, Z up.
 - `probe.bin`: for each vertex of `flow.glb`, in its order over its nodes, three little-endian `float32`: the pressure
   coefficient, the pressure in Pa (gauge, with the job's density) and the wall shear stress in Pa (NaN where the solver
-  wrote none). 12 bytes a vertex.
+  wrote none). 12 bytes a vertex. Of a through study the first is the pressure in Pa too.
 - `air.bin`: the air, sampled once at the end. A header of 64 bytes, little-endian: `TNLA`, `uint32` version 1,
   `uint32` `nx`, `ny`, `nz`, six `float32` for the box's lowest and highest corner in mm, `float32` most speed (m/s),
   `float32` least and most pressure coefficient, then zeros. Then `nx ny nz` bytes of speed (0 to 254 over 0 to the
@@ -178,6 +262,12 @@ ahead of them, none under the ground. Each is traced both ways (fourth-order Run
 the velocity taken between the cells' middles from those with air alone. A line ends at the box, in a cell with no
 air, after 400 steps each way, or where the air is under 1 % of the wind's speed. A line of fewer than 8 points is
 dropped, and each keeps points at least a cell apart.
+
+Of a through study the five files are the same, with these differences: `flow.glb` has one node, the item's, the
+body's wall alone, coloured by pressure in Pa from `pressure.min_pa` to `pressure.max_pa`. The air's box is the body's
+own box, its cells cubes at the same counts. The flow lines start on the inlets: 60 to an inlet and 120 in all, spread
+evenly by area over its triangles, each a cell of the air's grid in from its face, and a line ends where the air is
+under 1 % of the speed the case's turbulence is worked from (below).
 
 ## The case
 
@@ -203,6 +293,38 @@ about 31 MB of it at 160 x 80 x 80. A point in no cell of the mesh is left out b
 file's fields by its header, else by its count of columns and its name, and puts each row back in its cell by its
 coordinates, whatever the order.
 
+## The case, through
+
+The air is inside the body, so the background block is the body's box grown by a tenth of its size on each side, all
+its faces one patch, `outside`, which the mesher leaves with no face. The body is one STL, `air.stl`, with a solid to
+a region: `wall` and `opening_<name>` (the name made safe, and given `_2` where two would be the same), so its patches
+are `air_wall` and `air_opening_<name>`; no wall's name can match an opening's. The mesher refines on the whole body (2
+levels for `quick`, 3 for the others) with wall layers on `air_wall` alone, and keeps the cells round a point found by
+stepping in from the middle of the first inlet along its inward normal, a hundredth of the body's diagonal at a time,
+200 steps at most, until rays along the three axes, both ways, each cross the skin an odd number of times; that point
+is then put at 0.3 or 0.7 of its background cell on each axis, so no refinement brings it near a face. The background
+cell makes the same aims of cells as outside, worked out on the body's volume and area, and is never more than a
+quarter of the body's smallest side.
+
+Each opening's conditions by what the job gives:
+
+| Opening | `U` | `p` |
+|---|---|---|
+| inlet by speed | `fixedValue`, the speed along the inward normal | `zeroGradient` |
+| inlet by flow | `flowRateInletVelocity`, `volumetricFlowRate` | `zeroGradient` |
+| inlet by pressure | `pressureInletOutletVelocity` | `totalPressure`, `p0` the pressure over density |
+| outlet by pressure | `pressureInletOutletVelocity` (out as it comes, back in by the normal part) | `fixedValue`, the pressure over density |
+| outlet by flow | `flowRateOutletVelocity`, `volumetricFlowRate` | `zeroGradient` |
+
+`k` and `omega` are `inletOutlet` on every opening; the wall is `noSlip` with the wall functions of outside. The air
+comes in with 5 % turbulence, of the inlets' largest speed: the one given, the flow over the area, or the speed a total
+pressure over the outlets' lowest would give (at least 0.1 m/s).
+
+The function objects: `pTotal` (`pressure`, `mode total`, `rhoInf 1`, so it is over density as `p` is), and for each
+opening `flow_<i>`, a `surfaceFieldValue` that sums `phi` on its patch, and `pressure_<i>`, one that averages `p` and
+`pTotal` over its area, at each iteration and logged; then y+, the wall shear stress on `air_wall`, `skin`, the VTK of
+`air_wall`, `openings`, the VTK of each opening's `p` and `U`, and `air`, the cloud on the body's box.
+
 ## The fixtures
 
 `tests/fixtures/` holds the contract as files, for the toolkit's TypeScript tests to read:
@@ -212,8 +334,12 @@ coordinates, whatever the order.
 - `result.outside.json` is the result the tests' stand-in solve makes of that job.
 - `result.nulls.json` is the result of the same job in free air, with no table of layers and no y+, so `ground`,
   `layers_share` and `yplus` are null.
+- `job.through.json` is the through job shown above, a T with one inlet and two outlets, and `result.through.json` the
+  result of the tests' stand-in of it, on a T of 40 mm cubes.
+- `air.tiny.bin` is an `air.bin` of 4 x 3 x 2 cells written by `air.write`, some with no air, and `air.tiny.json` the
+  values it was written from, its header and what each byte decodes to.
 
-The stand-in writes the files a run would, but its numbers are made up. Both results are made on the air's grid at the
+The stand-in writes the files a run would, but its numbers are made up. The results are made on the air's grid at the
 protocol's counts (the other tests use a small one, `small_air` in `tests/conftest.py`). The tests hold both results to what the engine
 makes now, except `seconds`. After a change to the result, `TUNEL_WRITE_FIXTURES=1 uv run --no-sync pytest
 tests/test_fixtures.py` writes them again.
@@ -230,8 +356,10 @@ tests/test_fixtures.py` writes them again.
 | `case` | writes every file of the case and answers its steps |
 | `run` | runs a program at nice 10 within a limit, and ends everything below the engine at a cancel |
 | `logs` | the progress, the residuals and the failure words from the programs' output |
-| `read` | the forces, the skin's VTK, y+ and the sampled cloud of the air |
-| `results` | how well it settled, the forces along the job's axes, `probe.bin`, `result.json` |
+| `read` | the forces, the skin's VTK, y+, the sampled cloud of the air, and a patch's sums and means |
+| `results` | how well it settled, the forces along the job's axes, the openings' numbers, `probe.bin`, `result.json` |
+| `regions` | of a through study, the body's triangles sorted to its openings, and the holes of its wall |
+| `inside` | of a through study, whether a point is inside the body, and the point the mesher keeps |
 | `glb` | `flow.glb` and its ref map, `friction.glb`, `lines.glb`, the coarser skin |
 | `air` | the grid of the air and `air.bin` |
 | `lines` | the flow lines |

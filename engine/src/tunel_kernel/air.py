@@ -136,17 +136,25 @@ def _round(value: float) -> float:
     return float(f"{value:.6g}") + 0.0
 
 
-def write(grid: Grid, U: np.ndarray, p: np.ndarray, has_air: np.ndarray, job: Job, path: Path) -> dict[str, Any]:
-    """Writes `air.bin` and answers the result's `air`. `p` is the solver's (over density, 0 far away)."""
+def write(
+    grid: Grid, U: np.ndarray, p: np.ndarray, has_air: np.ndarray, job: Job, path: Path, speed_ms: float | None = None
+) -> dict[str, Any]:
+    """Writes `air.bin` and answers the result's `air`. `p` is the solver's (over density, 0 far away). Outside, the
+    second plane is the pressure coefficient; of a through study it is the pressure in Pa, in the same places of the
+    header, and the answer says `"p_unit": "Pa"`. `speed_ms` is the speed a range stands on where there is no air (the
+    wind's, by default)."""
+    through = job.through
+    speed_ms = job.wind.speed_ms if speed_ms is None else speed_ms
     U = np.asarray(U, dtype=float).reshape(-1, 3)
     p = np.asarray(p, dtype=float)
     with np.errstate(invalid="ignore"):
         air = np.asarray(has_air, dtype=bool) & np.isfinite(U).all(axis=1) & np.isfinite(p)
     speed = np.linalg.norm(np.where(air[:, None], U, 0), axis=1)
-    cp = np.where(air, p, 0) / (0.5 * job.wind.speed_ms**2)
+    scale = job.air.density if through else 1 / (0.5 * job.wind.speed_ms**2)
+    cp = np.where(air, p, 0) * scale
     speed_max = float(speed[air].max()) if air.any() else 0.0
     if speed_max <= 0:
-        speed_max = job.wind.speed_ms
+        speed_max = speed_ms
     cp_min, cp_max = (float(cp[air].min()), float(cp[air].max())) if air.any() else (-1.0, 1.0)
     if cp_max - cp_min < 1e-6:
         cp_min, cp_max = cp_min - 0.5, cp_max + 0.5
@@ -154,13 +162,16 @@ def write(grid: Grid, U: np.ndarray, p: np.ndarray, has_air: np.ndarray, job: Jo
     header = struct.pack("<4sIIII", MAGIC, VERSION, *grid.n) + struct.pack("<9f", *low, *high, speed_max, cp_min, cp_max)
     header += b"\0" * (HEADER - len(header))
     Path(path).write_bytes(header + _bytes(speed, 0.0, speed_max, air).tobytes() + _bytes(cp, cp_min, cp_max, air).tobytes())
-    return {
+    told = {
         "n": list(grid.n),
         "box_mm": {"min": [_round(v) for v in low], "max": [_round(v) for v in high]},
         "speed_max_ms": _round(speed_max),
         "cp_min": _round(cp_min),
         "cp_max": _round(cp_max),
     }
+    if through:
+        told["p_unit"] = "Pa"
+    return told
 
 
 def over_ground(grid: Grid, job: Job, ground_mm: float | None) -> np.ndarray:

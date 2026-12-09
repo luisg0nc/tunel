@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 
 from . import PROTOCOL
+from .events import EngineError
 from .job import Job
 
 #: Every residual under this, and the drag's spread under `STEADY`, is settled; a spread under `NEARLY` is nearly.
@@ -106,8 +107,9 @@ def force_entry(job: Job, force: np.ndarray, moment: np.ndarray, about: np.ndarr
 
 def probe(skins: Sequence[Any], job: Job) -> bytes:
     """`probe.bin`: for each vertex of the skins, in `flow.glb`'s order, the pressure coefficient, the pressure in Pa
-    (gauge, with the job's density) and the wall shear stress in Pa (NaN where the solver wrote none), as `float32`."""
-    q = 0.5 * job.air.density * job.wind.speed_ms**2
+    (gauge, with the job's density) and the wall shear stress in Pa (NaN where the solver wrote none), as `float32`.
+    Of a through study the skin's value is the pressure in Pa, which is then the first column and the second."""
+    q = 1.0 if job.through else 0.5 * job.air.density * job.wind.speed_ms**2
     rows = []
     for skin in skins:
         cp = np.asarray(skin.cp, dtype=float)
@@ -162,6 +164,156 @@ def of(
         "reference": {"area_mm2": _round(area, 6), "length_mm": _round(length, 6), "measured": measured},
         "forces": {"total": total, "items": items},
         "pressure": {"cp_min": _round(cp[0], 3), "cp_max": _round(cp[1], 3)},
+        "ramp": RAMP,
+        "seconds": {name: round(value, 1) for name, value in seconds.items()},
+        "versions": dict(versions),
+        "friction": {"max_pa": _round(friction, 4)},
+        "air": dict(air),
+        "lines": {"count": lines[0], "points": lines[1]},
+    }
+
+
+# A study of flow through a part ---------------------------------------------------------------------------------------
+
+#: Past this share of an opening's area turned back, or flows in and out that differ by more than `BALANCE`, a through
+#: study is at best nearly settled.
+BACK_MOST = 0.05
+BALANCE = 0.01
+#: Under this at every opening, m³/s, no air went through.
+STILL_M3S = 1e-9
+
+
+@dataclass(frozen=True)
+class Opening:
+    """What a solve found at one opening: its flow (into the air at an inlet, out of it at an outlet, m³/s), its static
+    and total pressure (Pa, gauge, the means over its area) and the share of its area where the air goes the other way."""
+
+    name: str
+    kind: str
+    area_mm2: float
+    flow_m3s: float
+    pressure_pa: float
+    total_pa: float
+    back_share: float
+
+
+def _weighed(flows: np.ndarray, totals: np.ndarray) -> np.ndarray:
+    """The total pressure of several openings, each weighed by its flow, iteration by iteration: (openings, n)."""
+    weights = np.maximum(flows, 0.0)
+    count = weights.sum(axis=0)
+    even = np.ones_like(weights)
+    weights = np.where(count > 0, weights, even)
+    return (weights * totals).sum(axis=0) / weights.sum(axis=0)
+
+
+def drop_series(flows: Mapping[str, np.ndarray], totals: Mapping[str, np.ndarray], kinds: Mapping[str, str]) -> np.ndarray:
+    """The pressure drop at each iteration, Pa: the inlets' total pressure weighed by their flows, less the outlets'."""
+    sides = []
+    for kind in ("inlet", "outlet"):
+        names = [name for name in kinds if kinds[name] == kind]
+        sides.append(_weighed(np.array([flows[n] for n in names], dtype=float), np.array([totals[n] for n in names], dtype=float)))
+    return sides[0] - sides[1]
+
+
+def through_numbers(openings: Sequence[Opening]) -> dict[str, Any]:
+    """The drop (Pa) and each outlet's share of what leaves."""
+    flows = {o.name: np.array([o.flow_m3s]) for o in openings}
+    totals = {o.name: np.array([o.total_pa]) for o in openings}
+    drop = float(drop_series(flows, totals, {o.name: o.kind for o in openings})[0])
+    leaving = sum(o.flow_m3s for o in openings if o.kind == "outlet")
+    split = {o.name: (o.flow_m3s / leaving if abs(leaving) > STILL_M3S else 0.0) for o in openings if o.kind == "outlet"}
+    return {"drop_pa": drop, "split": split}
+
+
+def imbalance(openings: Sequence[Opening]) -> float:
+    """How far the flows in and out differ, over the larger."""
+    inflow = sum(o.flow_m3s for o in openings if o.kind == "inlet")
+    outflow = sum(o.flow_m3s for o in openings if o.kind == "outlet")
+    larger = max(abs(inflow), abs(outflow))
+    return abs(inflow - outflow) / larger if larger > 0 else 0.0
+
+
+def through_settled(residuals: Mapping[str, float], drops: Sequence[float], openings: Sequence[Opening]) -> tuple[str, float]:
+    """As `settled`, by the drop, and never better than `nearly` where air comes back in by an opening or the flows in
+    and out do not agree."""
+    word, moved = settled(residuals, drops)
+    if word == "settled" and (any(o.back_share > BACK_MOST for o in openings) or imbalance(openings) > BALANCE):
+        word = "nearly"
+    return word, moved
+
+
+def hold_flow(openings: Sequence[Opening]) -> None:
+    """Refuses a solve where no air went through, which every face not named, taken as wall, makes."""
+    if all(abs(o.flow_m3s) < STILL_M3S for o in openings):
+        raise EngineError("openings", "No air went through: an opening may be closed off or not named.", "read")
+
+
+def back_share(points: np.ndarray, triangles: np.ndarray, U: np.ndarray, outward: np.ndarray, kind: str) -> float:
+    """The share of an opening's area where the air goes the other way: out at an inlet, in at an outlet. `U` is of
+    each triangle, or of each point (taken at each triangle's middle)."""
+    corners = points[triangles]
+    areas = np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1) / 2
+    U = np.asarray(U, dtype=float)
+    per_face = len(U) == len(triangles) and len(triangles) != len(points)
+    velocity = U if per_face else U[triangles].mean(axis=1)
+    along = velocity @ np.asarray(outward, dtype=float)
+    other = along > 0 if kind == "inlet" else along < 0
+    return float(areas[other].sum() / areas.sum()) if areas.sum() > 0 else 0.0
+
+
+def through_of(
+    job: Job,
+    *,
+    word: str,
+    drop_moved: float,
+    residuals: Mapping[str, float],
+    iterations: int,
+    cells: int,
+    layers_share: float | None,
+    yplus: Mapping[str, float] | None,
+    openings: Sequence[Opening],
+    pressure: tuple[float, float],
+    speed_max: float,
+    reynolds: float,
+    seconds: Mapping[str, float],
+    versions: Mapping[str, str | None],
+    friction: float,
+    air: Mapping[str, Any],
+    lines: tuple[int, int],
+) -> dict[str, Any]:
+    """`result.json` of a through study, as the protocol says it."""
+    numbers = through_numbers(openings)
+    return {
+        "protocol": PROTOCOL,
+        "type": job.type,
+        "settled": word,
+        "residuals": {name: _round(value, 3) for name, value in residuals.items()},
+        "drop_moved": _round(drop_moved, 3) if np.isfinite(drop_moved) else 1.0,
+        "iterations": iterations,
+        "mesh": {
+            "name": job.mesh,
+            "cells": cells,
+            "layers_share": None if layers_share is None else _round(layers_share, 3),
+            "yplus": None if yplus is None else {key: _round(value, 3) for key, value in yplus.items()},
+        },
+        "openings": [
+            {
+                "name": o.name,
+                "kind": o.kind,
+                "area_mm2": _round(o.area_mm2, 6),
+                "flow_m3s": _round(o.flow_m3s),
+                "speed_ms": _round(o.flow_m3s / (o.area_mm2 * 1e-6)),
+                "pressure_pa": _round(o.pressure_pa),
+                "total_pa": _round(o.total_pa),
+                "back_share": _round(o.back_share, 3),
+            }
+            for o in openings
+        ],
+        "drop_pa": _round(numbers["drop_pa"]),
+        "split": {name: _round(share, 3) for name, share in numbers["split"].items()},
+        "pressure": {"min_pa": _round(pressure[0]), "max_pa": _round(pressure[1])},
+        "speed_max_ms": _round(speed_max),
+        "reynolds": int(round(reynolds)),
         "ramp": RAMP,
         "seconds": {name: round(value, 1) for name, value in seconds.items()},
         "versions": dict(versions),

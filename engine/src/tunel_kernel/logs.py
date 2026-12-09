@@ -33,6 +33,8 @@ _CELLS = re.compile(r"^\s*cells:\s+(\d+)\s*$")
 _LAYER_ROW = re.compile(r"^(\S+)\s+(\d+)\s+(\d+)\s+([-+.\deE]+)\s+([-+.\deE]+)\s+([-+.\deE]+)\s*$")
 _NOT_A_NUMBER = re.compile(r"Initial residual = [-+]?(nan|inf)", re.IGNORECASE)
 _FLOATING = re.compile(r"floating point exception|sigFpe", re.IGNORECASE)
+#: A value surfaceFieldValue logs: `    sum(<patch>) of phi = -0.0096`.
+_ON_PATCH = re.compile(r"^\s*(\w+)\((\S+)\) of (\S+) = (\S+)\s*$")
 
 
 @dataclass
@@ -52,6 +54,13 @@ class Progress:
     cells: int | None = None
     #: Of each patch with layers: its faces, the layers asked for, and the mean it got.
     layers: list[tuple[str, int, int, float]] = field(default_factory=list)
+    #: Of a through study, each opening's patch and kind, the air's density and the field of the total pressure: the
+    #: drop is worked out from what the solver logs of them.
+    through: dict[str, str] | None = None
+    density: float = 1.0
+    total_field: str = "pTotal"
+    _flows: dict[str, float] = field(default_factory=dict)
+    _totals: dict[str, float] = field(default_factory=dict)
     _forces_next: bool = False
     _layer_table: int = 0
 
@@ -76,6 +85,8 @@ class Progress:
         words = f"Solving: iteration {self.iteration} of {self.cap}"
         if self.drag is not None:
             words += f", drag {self.drag:.0f} N"
+        elif self.drop is not None:
+            words += f", drop {self.drop:.3g} Pa"
         return self._set("solve", words, SOLVE_FROM + (SOLVE_TO - SOLVE_FROM) * min(self.iteration / self.cap, 1))
 
     def feed(self, line: str) -> tuple[str, str, float] | None:
@@ -120,6 +131,21 @@ class Progress:
             else:
                 self.residuals.setdefault(key, number)
             return None
+        if self.through is not None and (value := _ON_PATCH.match(line)):
+            operation, patch, name, number = value.groups()
+            try:
+                said = float(number)
+            except ValueError:
+                return None
+            if patch not in self.through or not math.isfinite(said):
+                return None
+            if operation == "sum" and name == "phi":
+                self._flows[patch] = said
+            elif operation == "areaAverage" and name == self.total_field:
+                self._totals[patch] = said
+            else:
+                return None
+            return self._solving() if self.drop is not None else None
         if "Sum of forces" in line:
             self._forces_next = True
             return None
@@ -136,6 +162,22 @@ class Progress:
                 self.drag = float(force @ np.asarray(self.direction, dtype=float))
                 return self._solving()
         return None
+
+    @property
+    def drop(self) -> float | None:
+        """Of a through study, the inlets' total pressure less the outlets', each weighed by its flow, Pa: once every
+        opening has said both."""
+        if self.through is None or set(self._flows) != set(self.through) or set(self._totals) != set(self.through):
+            return None
+        sides = []
+        for kind, sign in (("inlet", -1.0), ("outlet", 1.0)):
+            # The flux is out of the air: into it at an inlet is the flow the inlet gives.
+            names = [p for p, k in self.through.items() if k == kind]
+            weights = np.array([max(sign * self._flows[p], 0.0) for p in names])
+            if weights.sum() <= 0:
+                weights = np.ones(len(names))
+            sides.append(float(weights @ np.array([self._totals[p] for p in names]) / weights.sum()))
+        return (sides[0] - sides[1]) * self.density
 
     def layers_share(self) -> float | None:
         """The share of the skin's faces with the layers asked for, as the mesher counted them."""

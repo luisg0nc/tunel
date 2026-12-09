@@ -6,13 +6,13 @@ none, so that it never crosses a part or the ground and never shows a value that
 box, after `MOST_STEPS` steps each way, or where the air is nearly still.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 
 from .air import Grid
 from .job import Job
-from .surface import Surfaces
+from .surface import Surface, Surfaces
 
 #: Seeds across the items and up them.
 ACROSS, UP = 12, 10
@@ -24,6 +24,10 @@ MOST_STEPS = 400
 #: Below this share of the wind's speed the air is still, and a line ends.
 STILL = 0.01
 FEWEST_POINTS = 8
+#: Of a through study: the seeds on each inlet, and in all.
+PER_INLET, MOST_SEEDS = 60, 120
+#: The golden ratio's part: a second number for each seed that never falls in step with the first.
+_TURN = (5**0.5 - 1) / 2
 
 
 def _frame(job: Job) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -56,6 +60,33 @@ def rake(grid: Grid, job: Job, surfaces: Surfaces) -> np.ndarray:
     front = high[0] + AHEAD * length
     seeds = [front * a + x * s + z * u for z in up for x in across]
     return np.array(seeds)
+
+
+def inlet_seeds(body: Surface, regions: Mapping[str, np.ndarray], inlets: Sequence[str], cell_mm: float) -> np.ndarray:
+    """The seeds of a through study, in mm: spread evenly by area over each inlet's triangles, `PER_INLET` to an inlet
+    and `MOST_SEEDS` in all, each a cell of the air's grid in from its triangle."""
+    each = min(PER_INLET, MOST_SEEDS // max(len(inlets), 1))
+    seeds = []
+    points = body.points * 1000
+    for name in inlets:
+        corners = points[body.triangles[np.asarray(regions[name], dtype=np.int64)]]
+        vectors = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        areas = np.linalg.norm(vectors, axis=1)
+        if areas.sum() <= 0:
+            continue
+        reach = np.cumsum(areas) / areas.sum()
+        for k in range(each):
+            at = (k + 0.5) / each
+            t = min(int(np.searchsorted(reach, at)), len(areas) - 1)
+            before = reach[t - 1] if t else 0.0
+            r1 = (at - before) / (reach[t] - before) if reach[t] > before else 0.5
+            r2 = (k * _TURN) % 1.0
+            a, b, c = corners[t]
+            root = np.sqrt(r1)
+            on = (1 - root) * a + root * (1 - r2) * b + root * r2 * c
+            # The triangles are turned outward, so in is against their normal.
+            seeds.append(on - vectors[t] / areas[t] * cell_mm)
+    return np.array(seeds).reshape(-1, 3)
 
 
 class _Field:
@@ -132,12 +163,23 @@ def _thinned(points: np.ndarray, gap: float) -> np.ndarray:
     return np.array(kept)
 
 
-def trace(grid: Grid, U: np.ndarray, has_air: np.ndarray, job: Job, surfaces: Surfaces) -> list[np.ndarray]:
-    """The flow lines, each an array of points in mm from where the air comes to where it goes."""
+def trace(
+    grid: Grid,
+    U: np.ndarray,
+    has_air: np.ndarray,
+    job: Job,
+    surfaces: Surfaces,
+    seeds: np.ndarray | None = None,
+    still_ms: float | None = None,
+) -> list[np.ndarray]:
+    """The flow lines, each an array of points in mm from where the air comes to where it goes: from the rake ahead of
+    the items, or from `seeds`. A line ends where the air is under `still_ms` (by default a hundredth of the wind's)."""
     field = _Field(grid, U, has_air)
-    seeds = rake(grid, job, surfaces)
+    seeds = rake(grid, job, surfaces) if seeds is None else np.asarray(seeds, dtype=float).reshape(-1, 3)
+    if not len(seeds):
+        return []
     _, ok = field.at(seeds)
-    still = STILL * job.wind.speed_ms
+    still = STILL * job.wind.speed_ms if still_ms is None else still_ms
     h = STEP * grid.cell_mm
     ahead = _half(field, seeds, 1.0, h, still)
     behind = _half(field, seeds, -1.0, h, still)
