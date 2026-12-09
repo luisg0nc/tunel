@@ -116,3 +116,17 @@ export function framesOf(ctx: TunelCtx, project: ProjectRef, ids: string[]): { f
  * a flow that is not the one in the project. A move is no build.
  */
 export const staleOf = (solved: Solved, now: Record<string, Frame>): boolean => framesDiffer(solved.frames, now)
+
+/**
+ * Why a study's newest good build is not of the project as it is, in words; null while it is. An item that built since
+ * (`BuildState.behind`, for a study that waits), one that has moved, and one that is no longer placed.
+ */
+export function outOfDate(ctx: TunelCtx, project: ProjectRef, study: string, solved: Solved): string | null {
+  const reasons: string[] = []
+  const behind = ctx.host.builds.state(project, study).behind ?? []
+  if (behind.length > 0) reasons.push(`${behind.join(', ')} built since`)
+  const { frames, missing } = framesOf(ctx, project, Object.keys(solved.frames))
+  if (missing.length > 0) reasons.push(`${missing.join(', ')} not placed now`)
+  else if (staleOf(solved, frames)) reasons.push('an item moved')
+  return reasons.length === 0 ? null : reasons.join('; ')
+}

@@ -86,7 +86,7 @@ export interface Rig {
   /** The records of `s1`, newest first. */
   records: BuildRecord[]
   /** What `builds.state` says of `s1`. */
-  state: { status: BuildState['status'] }
+  state: { status: BuildState['status']; behind?: string[] }
   /** The builds of `s1` that were asked for, with their notes. */
   requested: Array<{ item: string; note?: string }>
   /** Where each part stands in the project; a part with null is not placed. */
@@ -113,7 +113,7 @@ export function rig(): Rig {
   const records: BuildRecord[] = []
   const requested: Rig['requested'] = []
   const sent: Array<[string, unknown]> = []
-  const state = { status: 'ok' as BuildState['status'] }
+  const state: Rig['state'] = { status: 'ok' }
   const frames: Rig['frames'] = { body: { position: [0, 0, 0], rotation: [0, 0, 0] }, wing: { position: [2100, 0, 600], rotation: [0, 0, 0] } }
 
   const host = {
@@ -127,7 +127,7 @@ export function rig(): Rig {
     builds: {
       latest: (_p: ProjectRef, id: string, most = 1) => (id === 's1' ? records.slice(0, most) : []),
       out: (_p: ProjectRef, id: string, number: number) => (id === 's1' ? join(root, '.molda', 'tunel', 'builds', 's1', String(number)) : null),
-      state: () => ({ item: 's1', status: state.status, number: null, stale: false }),
+      state: () => ({ item: 's1', status: state.status, number: null, stale: false, ...(state.behind ? { behind: state.behind } : {}) }),
       request: (_p: ProjectRef, item: string, opts?: { note?: string }) => void requested.push({ item, note: opts?.note })
     },
     engine: { start: testEngine.start },
