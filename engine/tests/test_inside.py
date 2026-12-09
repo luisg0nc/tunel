@@ -64,6 +64,24 @@ def test_contains_by_rays_both_ways_along_three_axes():
     assert not inside.contains(body, np.array([-0.01, 0.02, 0.02]))
 
 
+def test_contains_many_answers_each_point_as_contains_does():
+    body = a_body(TEE)
+    points = np.array([[0.02, 0.02, 0.02], [0.18, -0.06, 0.02], [0.1, 0.1, 0.02], [-0.01, 0.02, 0.02], [0.02, 0.02, 0.05]])
+    assert inside.contains_many(body, points).tolist() == [True, True, False, False, False]
+    assert inside.contains_many(body, points[:0]).tolist() == []
+    assert inside.contains_many(body, points).tolist() == [inside.contains(body, p) for p in points]
+
+
+def test_contains_many_gives_the_same_whatever_the_size_of_a_chunk(monkeypatch):
+    body = a_body(TEE)
+    rng = np.random.default_rng(3)
+    points = rng.uniform([-0.05, -0.1, -0.02], [0.25, 0.15, 0.06], size=(50, 3))
+    whole = inside.contains_many(body, points)
+    monkeypatch.setattr(inside, "CHUNK", 1000)
+    assert inside.contains_many(body, points).tolist() == whole.tolist()
+    assert whole.any() and not whole.all()
+
+
 def thin(cells):
     """A body of 15 mm cubes."""
     return a_body(cells, size=15.0)

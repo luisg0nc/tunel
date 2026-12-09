@@ -4,12 +4,18 @@ A line is integrated along the air's direction (fourth-order Runge-Kutta, a step
 taken between the cells' middles. Only cells with air are weighed, and a line ends where its point is in a cell with
 none, so that it never crosses a part or the ground and never shows a value that was not sampled. It also ends at the
 box, after `MOST_STEPS` steps each way, or where the air is nearly still.
+
+A cell counts as air by where its middle is, so near a large body a cell whose middle is in the air may still have part
+of the body in it, and a line could run up to half a cell into the body. So each new point near such a cell is also
+asked of the surface (the ray test of `inside`): a line ends at the last point on the right side of it, outside the
+parts, or, in a through study, inside the body.
 """
 
 from collections.abc import Mapping, Sequence
 
 import numpy as np
 
+from . import inside
 from .air import Grid
 from .job import Job
 from .surface import Surface, Surfaces
@@ -95,13 +101,27 @@ def inlet_seeds(body: Surface, regions: Mapping[str, np.ndarray], inlets: Sequen
 class _Field:
     """The velocity between the cells' middles, weighing the cells with air alone."""
 
-    def __init__(self, grid: Grid, U: np.ndarray, has_air: np.ndarray):
+    def __init__(self, grid: Grid, U: np.ndarray, has_air: np.ndarray, surfaces: Surfaces = (), keep_in: bool = False):
         nx, ny, nz = grid.n
         self.grid = grid
+        self.surfaces = surfaces
+        self.keep_in = keep_in
         self.n = np.array(grid.n)
         self.low = np.asarray(grid.low_mm, dtype=float)
         self.air = np.asarray(has_air, dtype=bool).reshape(nz, ny, nx)
         self.U = np.where(self.air[..., None], np.nan_to_num(np.asarray(U, dtype=float).reshape(nz, ny, nx, 3)), 0.0)
+        # The cells in or beside one with no air (the 26 that touch it). A part's surface cuts a cell whose middle is in
+        # the air only where the part is big enough to have a cell's middle inside it, and then a cell beside it has no
+        # air. So a point can be on the wrong side of a surface only in these cells, and only these are asked of it. A
+        # part thinner than a cell has no such cell, and is as the air says. The grid's edge is no wall. In open air
+        # there are none, and nothing more is done.
+        solid = np.pad(~self.air, 1, constant_values=False)
+        near = np.zeros_like(self.air)
+        for dz in range(3):
+            for dy in range(3):
+                for dx in range(3):
+                    near |= solid[dz : dz + nz, dy : dy + ny, dx : dx + nx]
+        self.near = near
 
     def at(self, points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """The velocity at each point (mm), and whether the point is in a cell with air."""
@@ -123,6 +143,31 @@ class _Field:
             weight += w
         ok &= weight > 0
         return np.where(ok[:, None], total / np.where(weight > 0, weight, 1)[:, None], 0.0), ok
+
+    def wrong_side(self, points: np.ndarray, among: np.ndarray) -> np.ndarray:
+        """Whether each point (mm) of those `among` is on the wrong side of the surface: inside a part, or in a through
+        study outside the body. Only a point in or beside a cell with no air is asked of the surface; the rest are as the
+        air says. Outside, a point is asked only within a cell of a part's box."""
+        wrong = np.zeros(len(points), dtype=bool)
+        if not self.surfaces or not self.near.any():
+            return wrong
+        f = np.nan_to_num((points - self.low) / self.grid.cell_mm)
+        cell = np.clip(np.floor(f), 0, self.n - 1).astype(int)
+        ask = among & self.near[cell[:, 2], cell[:, 1], cell[:, 0]]
+        if not ask.any():
+            return wrong
+        at = np.flatnonzero(ask)
+        metres = points[at] / 1000
+        if self.keep_in:
+            wrong[at] = ~np.any([inside.contains_many(body, metres) for body in self.surfaces], axis=0)
+            return wrong
+        reach = self.grid.cell_mm / 1000
+        for body in self.surfaces:
+            low, high = body.box
+            close = ((metres >= low - reach) & (metres <= high + reach)).all(axis=1)
+            if close.any():
+                wrong[at[close]] |= inside.contains_many(body, metres[close])
+        return wrong
 
 
 def _half(field: _Field, seeds: np.ndarray, sign: float, h: float, still: float) -> list[list[np.ndarray]]:
@@ -149,6 +194,7 @@ def _half(field: _Field, seeds: np.ndarray, sign: float, h: float, still: float)
         nxt = p + h / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
         _, here = field.at(nxt)
         ok = ok1 & ok2 & ok3 & ok4 & here
+        ok &= ~field.wrong_side(nxt, ok)
         for i, point, fine in zip(live, nxt, ok):
             if fine:
                 paths[i].append(point)
@@ -177,11 +223,12 @@ def trace(
 ) -> list[np.ndarray]:
     """The flow lines, each an array of points in mm from where the air comes to where it goes: from the rake ahead of
     the items, or from `seeds`. A line ends where the air is under `still_ms` (by default a hundredth of the wind's)."""
-    field = _Field(grid, U, has_air)
+    field = _Field(grid, U, has_air, surfaces, keep_in=job.through)
     seeds = rake(grid, job, surfaces) if seeds is None else np.asarray(seeds, dtype=float).reshape(-1, 3)
     if not len(seeds):
         return []
     _, ok = field.at(seeds)
+    ok &= ~field.wrong_side(seeds, ok)
     still = STILL * job.wind.speed_ms if still_ms is None else still_ms
     h = STEP * grid.cell_mm
     ahead = _half(field, seeds, 1.0, h, still)

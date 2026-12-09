@@ -3,9 +3,9 @@ import math
 import numpy as np
 import pytest
 
-from conftest import a_job
-from shapes import a_surface
-from tunel_kernel import air, lines
+from conftest import a_job, a_through_job
+from shapes import STRAIGHT, a_body, a_surface
+from tunel_kernel import air, inside, lines
 from tunel_kernel.job import read
 
 
@@ -112,6 +112,78 @@ def test_speeds_are_the_field_s_at_each_point(job):
     traced = lines.trace(grid, U, has_air, job, (a_surface("body", size=50.0),))
     for speeds in lines.speeds(grid, U, has_air, traced):
         assert speeds == pytest.approx(13.0)
+
+
+def a_coarse_cube_case():
+    """A cube of 49.8 mm round the origin on a grid of 10 mm cells. A cell is air where its middle is outside the cube, so
+    the cells a mesher would call boundary ones, whose middles at 25 are outside, are air with 4.9 mm of the cube in
+    them."""
+    grid = a_grid()
+    middles = grid.points_m() * 1000
+    has_air = ~(np.abs(middles) < 24.9).all(axis=1)
+    return grid, has_air, a_surface("body", size=49.8, at=(-24.9, -24.9, -24.9))
+
+
+def test_a_line_aimed_at_a_body_s_face_or_corner_ends_before_it(job):
+    grid, has_air, body = a_coarse_cube_case()
+    U, _ = uniform(grid, (-20.0, -4.0, -3.0))
+    seeds = np.array([[120.0, y, z] for y in range(10, 55, 5) for z in range(10, 55, 5)] + [[125.0, 49.9, 49.9], [124.0, 49.1, 48.7]])
+    traced = lines.trace(grid, U, has_air, job, (body,), seeds=seeds)
+    assert traced
+    for line in traced:
+        assert not inside.contains_many(body, line / 1000).any()
+        assert not (np.abs(line) < 24.9).all(axis=1).any()
+    # The test is not empty: some of them meet the cube, and end on its near side.
+    met = [line for line in traced if line[-1, 0] > 0]
+    assert len(met) > 10
+    assert all(line[-1, 0] >= 24.9 - 3 * grid.cell_mm for line in met)
+
+
+def test_a_line_in_a_through_study_ends_before_the_wall(write_job):
+    body = a_body(STRAIGHT)
+    job = read(write_job(a_through_job()))
+    # Cells of 12 mm, whose middles at 38 are in the duct: the cell [32, 44] is air with 4 mm outside it.
+    grid = air.Grid(n=(22, 5, 5), low_mm=np.array([-24.0, -4.0, -4.0]), cell_mm=12.0)
+    middles = grid.points_m() * 1000
+    has_air = (middles[:, 1:] > 0).all(axis=1) & (middles[:, 1:] < 40).all(axis=1) & (middles[:, 0] > 0) & (middles[:, 0] < 200)
+    U, _ = uniform(grid, (20.0, 2.5, 0.0))
+    seeds = np.array([[5.0, 18.0, 20.0], [5.0, 22.0, 20.0], [5.0, 26.0, 30.0]])
+    traced = lines.trace(grid, U, has_air, job, (body,), seeds=seeds, still_ms=0.2)
+    assert traced
+    for line in traced:
+        assert inside.contains_many(body, line / 1000).all()
+    assert any(line[-1, 1] > 30 for line in traced)
+
+
+def test_a_line_in_open_air_asks_nothing_of_the_surface(job, monkeypatch):
+    def refuse(*_):
+        raise AssertionError("a point in open air was tested against the surface")
+
+    monkeypatch.setattr(inside, "contains_many", refuse)
+    grid = a_grid()
+    U, has_air = uniform(grid)
+    assert len(lines.trace(grid, U, has_air, job, (a_surface("body", size=50.0),))) == 120
+
+
+def test_only_the_points_in_or_beside_a_cell_with_no_air_are_tested(job, monkeypatch):
+    grid, has_air, body = a_coarse_cube_case()
+    U, _ = uniform(grid)
+    asked = []
+    real = inside.contains_many
+
+    def noted(surface, points):
+        asked.append(points * 1000)
+        return real(surface, points)
+
+    monkeypatch.setattr(inside, "contains_many", noted)
+    seeds = np.array([[120.0, y, 0.0] for y in (0.0, 20.0, 60.0, 90.0)])
+    lines.trace(grid, U, has_air, job, (body,), seeds=seeds)
+    points = np.concatenate(asked)
+    assert len(points)
+    # The cube's no-air cells reach 20 mm, and a point beside one is within a cell of it.
+    assert (np.abs(points).max(axis=1) <= 20 + grid.cell_mm + 1e-6).all()
+    # The line at y = 90 never comes near, and costs nothing.
+    assert not (points[:, 1] > 40).any()
 
 
 @pytest.mark.real_grid

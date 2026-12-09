@@ -22,6 +22,8 @@ HALVINGS = 4
 #: The rays start this share of the diagonal off the point, in a way no edge of a mesh follows, so that none runs
 #: through an edge or a corner, where it would be counted twice or not at all.
 ASIDE_SHARE = 1e-6
+#: Pairs of a point and a triangle worked out at once, which bounds the memory of a test of many points.
+CHUNK = 400_000
 _ASIDE = np.array([0.3141, 0.5926, 0.7358])
 _ASIDE = _ASIDE / np.linalg.norm(_ASIDE)
 
@@ -30,34 +32,50 @@ def _diagonal(body: Surface) -> float:
     return float(np.linalg.norm(body.box[1] - body.box[0]))
 
 
-def _crossings(corners: np.ndarray, origin: np.ndarray, way: np.ndarray) -> int:
-    """How many triangles a ray from `origin` along `way` passes through (Moller and Trumbore)."""
+def _crossings(corners: np.ndarray, origins: np.ndarray, way: np.ndarray) -> np.ndarray:
+    """How many triangles a ray from each of `origins` along `way` passes through (Moller and Trumbore), as one count
+    for each origin."""
     a = corners[:, 0]
     ab, ac = corners[:, 1] - a, corners[:, 2] - a
     p = np.cross(way, ac)
     det = np.einsum("ij,ij->i", ab, p)
     flat = np.abs(det) < 1e-300
     inverse = np.divide(1.0, det, out=np.zeros_like(det), where=~flat)
-    t = origin - a
-    u = np.einsum("ij,ij->i", t, p) * inverse
-    q = np.cross(t, ab)
-    v = (q @ way) * inverse
-    along = np.einsum("ij,ij->i", q, ac) * inverse
-    return int((~flat & (u >= 0) & (v >= 0) & (u + v <= 1) & (along > 0)).sum())
+    counts = np.zeros(len(origins), dtype=np.int64)
+    step = max(1, CHUNK // max(len(corners), 1))
+    for start in range(0, len(origins), step):
+        t = origins[start : start + step, None, :] - a[None]
+        u = np.einsum("pti,ti->pt", t, p) * inverse
+        q = np.cross(t, ab[None])
+        v = (q @ way) * inverse
+        along = np.einsum("pti,ti->pt", q, ac) * inverse
+        counts[start : start + step] = (~flat & (u >= 0) & (v >= 0) & (u + v <= 1) & (along > 0)).sum(axis=1)
+    return counts
 
 
-def contains(body: Surface, point: np.ndarray) -> bool:
-    """Whether a point (m) is inside the closed surface: each of the six rays along the axes crosses it an odd number of
-    times."""
+def contains_many(body: Surface, points: np.ndarray) -> np.ndarray:
+    """Whether each point (m, one to a row) is inside the closed surface: each of the six rays along the axes crosses it
+    an odd number of times. The points are worked out a chunk of pairs with a triangle at a time."""
+    points = np.asarray(points, dtype=float).reshape(-1, 3)
+    answer = np.ones(len(points), dtype=bool)
+    if not len(points):
+        return answer
     corners = body.points[body.triangles]
-    origin = np.asarray(point, dtype=float) + ASIDE_SHARE * _diagonal(body) * _ASIDE
+    origins = points + ASIDE_SHARE * _diagonal(body) * _ASIDE
     for axis in range(3):
         for side in (1.0, -1.0):
             way = np.zeros(3)
             way[axis] = side
-            if _crossings(corners, origin, way) % 2 == 0:
-                return False
-    return True
+            live = np.flatnonzero(answer)
+            if not len(live):
+                return answer
+            answer[live] = _crossings(corners, origins[live], way) % 2 == 1
+    return answer
+
+
+def contains(body: Surface, point: np.ndarray) -> bool:
+    """Whether a point (m) is inside the closed surface."""
+    return bool(contains_many(body, np.asarray(point, dtype=float).reshape(1, 3))[0])
 
 
 def _middle_inward_area(body: Surface, indices: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
