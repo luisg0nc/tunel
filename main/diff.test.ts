@@ -23,7 +23,7 @@ async function two(second: object, first: object = { ...FLOW, mesh: 'normal' }):
   await r.build()
   r.write(second)
   await r.build()
-  return flowDiff(side(1), side(2))
+  return (await flowDiff(side(1), side(2))) as { lines: string[]; data: FlowChanges }
 }
 
 describe('percent', () => {
@@ -132,7 +132,7 @@ describe('what changed between two solves', () => {
     const kept = side(1).record.data as { result: { forces: { items: Record<string, unknown> } }; dropped?: number }
     kept.result.forces.items = { body: kept.result.forces.items.body }
     kept.dropped = 1
-    const { data } = await flowDiff(side(1), side(2))
+    const { data } = (await flowDiff(side(1), side(2))) as { data: FlowChanges }
     expect(Object.keys(data.from.forces.items)).toEqual(['body', 'wing'])
   })
 

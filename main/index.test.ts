@@ -152,7 +152,7 @@ describe('activate', () => {
     const { host, kinds, tools, handled, contributed, checks } = fakeHost()
     activate(host)
     expect(kinds).toEqual(['flow'])
-    expect(checks).toEqual(['drag-under', 'downforce-at-least', 'lift-at-least', 'cd-under'])
+    expect(checks).toEqual(['drag-under', 'downforce-at-least', 'lift-at-least', 'cd-under', 'pressure-drop-under', 'flow-at-least'])
     expect(tools).toEqual(['result', 'studies', 'rebuild'])
     expect(handled.sort()).toEqual(['probe', 'rebuild', 'skinBox', 'study'])
     expect(contributed).toHaveLength(1)
