@@ -1,0 +1,21 @@
+{
+  "protocol": 1,
+  "type": "through",
+  "items": [
+    { "id": "manifold", "step": "/work/manifold/air.step", "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }
+  ],
+  "openings": [
+    { "name": "in", "kind": "inlet", "speed_ms": 6, "flow_m3s": null, "pressure_pa": null,
+      "faces": [{ "ref": "manifold/air/F1", "area": 1600, "centre": [0, 20, 20], "normal": [-1, 0, 0] }] },
+    { "name": "left", "kind": "outlet", "speed_ms": null, "flow_m3s": null, "pressure_pa": 0,
+      "faces": [{ "ref": "manifold/air/F4", "area": 1600, "centre": [180, -80, 20], "normal": [0, -1, 0] }] },
+    { "name": "right", "kind": "outlet", "speed_ms": null, "flow_m3s": null, "pressure_pa": 0,
+      "faces": [{ "ref": "manifold/air/F5", "area": 1600, "centre": [180, 120, 20], "normal": [0, 1, 0] }] }
+  ],
+  "air": { "density": 1.225, "viscosity": 1.5e-5 },
+  "mesh": "quick",
+  "threads": 8,
+  "run_s": 14100,
+  "solver_dir": null,
+  "work_dir": "/work/cache/tunel/solves"
+}

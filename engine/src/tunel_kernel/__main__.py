@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from . import ENGINE, PROTOCOL, VERSION, air, case, events, flavour, glb, lines, logs, read, results, run, surface
+from . import ENGINE, PROTOCOL, VERSION, air, case, events, flavour, glb, lines, logs, read, regions, results, run, surface
 from .events import STAGES, EngineError, emit, failed
 from .job import Job
 from .job import read as read_job
@@ -78,9 +78,10 @@ def _skin_files(folder: Path, name: str) -> list[Path]:
     return []
 
 
-def _skin(work: Path, item_id: str, name: str, speed: float, density: float) -> tuple[glb.Skin, tuple[float, float]]:
+def _skin(work: Path, item_id: str, name: str, speed: float, density: float, in_pa: bool = False) -> tuple[glb.Skin, tuple[float, float]]:
     """The item's skin with the pressure coefficient and the wall shear stress (Pa) at each point, and the least and
-    most coefficient as the solver wrote them, before they are spread to the points."""
+    most coefficient as the solver wrote them, before they are spread to the points. With `in_pa`, the pressure in Pa
+    in the coefficient's place."""
     files = _skin_files(work / "postProcessing" / "skin", name)
     if not files:
         raise EngineError("crash", f"The solver wrote no pressure on the skin of {item_id}.", "read")
@@ -91,7 +92,7 @@ def _skin(work: Path, item_id: str, name: str, speed: float, density: float) -> 
     if "p" not in fields or points is None or not len(triangles):
         raise EngineError("crash", f"The solver wrote no pressure on the skin of {item_id}.", "read")
     # The solver's pressure is over density and 0 far away, so this is the pressure coefficient.
-    written = fields["p"] / (0.5 * speed**2)
+    written = fields["p"] * density if in_pa else fields["p"] / (0.5 * speed**2)
     per_face = len(written) == len(triangles) and len(triangles) != len(points)
     cp = glb.at_points(points, triangles, written) if per_face else written
     # The wall shear stress of incompressible flow is over density too: its size with the density is in Pa.
@@ -146,18 +147,29 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
     try:
         tell(("surface", "Making the surface of each item", 0.0), now=True)
         surfaces = surface.of(job, work / "surfaces", log, min(SURFACE_S, left()))
-        surface.hold(surfaces, up=job.up, ground_mm=None if job.ground is None else job.ground.offset_mm)
-        measured = job.reference.area_mm2 is None
-        area = job.reference.area_mm2 if not measured else surface.frontal_area(surfaces, job.wind.direction)
-        if job.reference.length_mm is not None:
-            length = job.reference.length_mm
+        if job.through:
+            sorted_ = regions.sort(surfaces[0], job.openings)
+            regions.hold(surfaces[0], sorted_)
+            made = case.write(job, surfaces, solver, work / "case", regions=sorted_)
         else:
-            along = np.concatenate([s.points for s in surfaces]) @ np.asarray(job.wind.ahead)
-            length = float(along.max() - along.min()) * 1000
-        made = case.write(job, surfaces, solver, work / "case")
+            surface.hold(surfaces, up=job.up, ground_mm=None if job.ground is None else job.ground.offset_mm)
+            measured = job.reference.area_mm2 is None
+            area = job.reference.area_mm2 if not measured else surface.frontal_area(surfaces, job.wind.direction)
+            if job.reference.length_mm is not None:
+                length = job.reference.length_mm
+            else:
+                along = np.concatenate([s.points for s in surfaces]) @ np.asarray(job.wind.ahead)
+                length = float(along.max() - along.min()) * 1000
+            made = case.write(job, surfaces, solver, work / "case")
         seconds["surface"] = time.monotonic() - started
 
-        progress = logs.Progress(cap=made.cap, direction=job.wind.direction)
+        if job.through:
+            progress = logs.Progress(
+                cap=made.cap, direction=(1.0, 0.0, 0.0), through={port.patch: port.kind for port in made.ports},
+                density=job.air.density, total_field=case.TOTAL,
+            )
+        else:
+            progress = logs.Progress(cap=made.cap, direction=job.wind.direction)
         watch = results.Watch(made.cap, [])
         stopping = False
         mesh_started = time.monotonic()
@@ -177,7 +189,8 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
                 if logs.diverged(line):
                     raise EngineError("diverged", logs.failure([line], progress.iteration)[1], step.stage)
                 residuals = dict(progress.residuals)
-                drag = progress.drag
+                # What the solve is watched by: the drag outside, the pressure drop through.
+                drag = progress.drop if job.through else progress.drag
                 tell(progress.feed(line))
                 if step.stage == "solve" and progress.iteration != iteration:
                     # A new iteration began: the one before it is whole.
@@ -204,6 +217,8 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
 
         tell(("read", "Reading the results", STAGES["solve"]), now=True)
         post = made.folder / "postProcessing"
+        if job.through:
+            return _read_through(job, made, surfaces, sorted_, progress, solver, seconds, out, log, tell)
         try:
             whole = read.forces(post / "forces_all")
             each = [read.forces(post / f"forces_{i}") for i in range(len(surfaces))]
@@ -260,6 +275,120 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
         run.end_all()
         shutil.rmtree(work, ignore_errors=True)
         _keep_the_end(log)
+
+
+def _column(table: dict[str, np.ndarray], name: str, port: case.Port) -> np.ndarray:
+    if name not in table:
+        raise EngineError("crash", f"The solver wrote no {name} at the opening {port.name}.", "read")
+    return table[name]
+
+
+def _ports_read(job: Job, made: case.Case, post: Path) -> tuple[list[results.Opening], np.ndarray]:
+    """Each opening's means over the last fifth of the iterations, and the drop at each iteration all of them wrote."""
+    density = job.air.density
+    flows, statics, totals, times = {}, {}, {}, []
+    for i, port in enumerate(made.ports):
+        try:
+            flow, pressure = read.series(post / f"flow_{i}"), read.series(post / f"pressure_{i}")
+        except (OSError, ValueError) as error:
+            raise EngineError("crash", f"The solver's flow at the opening {port.name} cannot be read: {error}", "read") from None
+        # The flux is out of the air: an inlet's flow is into it.
+        sign = -1.0 if port.kind == "inlet" else 1.0
+        flows[port.name] = dict(zip(_column(flow, "Time", port).tolist(), (sign * _column(flow, "sum(phi)", port)).tolist()))
+        statics[port.name] = _column(pressure, "areaAverage(p)", port) * density
+        totals[port.name] = dict(
+            zip(_column(pressure, "Time", port).tolist(), (_column(pressure, f"areaAverage({case.TOTAL})", port) * density).tolist())
+        )
+        times.append(set(flows[port.name]) & set(totals[port.name]))
+    common = sorted(set.intersection(*times)) if times else []
+    kinds = {port.name: port.kind for port in made.ports}
+    drops = results.drop_series(
+        {name: np.array([flows[name][t] for t in common]) for name in kinds},
+        {name: np.array([totals[name][t] for t in common]) for name in kinds},
+        kinds,
+    ) if common else np.zeros(0)
+    found = []
+    for port, opening in zip(made.ports, job.openings):
+        shells = _skin_files(post / "openings", port.solid)
+        U = None
+        for path in shells:
+            points, triangles, fields = read.vtk_surface(path)
+            U = fields.get("U", U)
+        if U is None or not len(triangles):
+            raise EngineError("crash", f"The solver wrote no velocity at the opening {port.name}.", "read")
+        back = results.back_share(points, triangles, U, port.normal, port.kind)
+        found.append(
+            results.Opening(
+                port.name,
+                port.kind,
+                sum(face.area for face in opening.faces),
+                float(results.mean_of_last(np.array(list(flows[port.name].values())))),
+                float(results.mean_of_last(statics[port.name])),
+                float(results.mean_of_last(np.array(list(totals[port.name].values())))),
+                back,
+            )
+        )
+    return found, drops
+
+
+def _reynolds(job: Job, made: case.Case, openings: list[results.Opening]) -> float:
+    """At the inlets: each one's mean speed times its hydraulic diameter (four times its area over the length round
+    it) over the viscosity, weighed by its flow."""
+    values, weights = [], []
+    for port, opening in zip(made.ports, openings):
+        if port.kind != "inlet" or port.perimeter <= 0:
+            continue
+        diameter = 4 * port.area / port.perimeter
+        values.append(abs(opening.flow_m3s) / port.area * diameter / job.air.viscosity)
+        weights.append(abs(opening.flow_m3s))
+    if not values:
+        return 0.0
+    return float(np.average(values, weights=weights)) if sum(weights) > 0 else float(np.mean(values))
+
+
+def _read_through(job, made, surfaces, sorted_, progress, solver, seconds, out, log, tell) -> dict[str, Any]:
+    """The reading of a through study: its openings, its skin by pressure in Pa, the air and the lines from the inlets."""
+    post = made.folder / "postProcessing"
+    body = surfaces[0]
+    openings, drops = _ports_read(job, made, post)
+    results.hold_flow(openings)
+    word, moved = results.through_settled(progress.residuals, drops, openings)
+    skin, (low, high) = _skin(made.folder, body.id, made.names[0], made.speed, job.air.density, in_pa=True)
+    skins = glb.coarser([skin])
+    if high - low < 1e-9:
+        low, high = low - 0.5, high + 0.5
+
+    U, p, has_air = _air(post, made, log)
+    air_told = air.write(made.grid, U, p, has_air, job, out / "air.bin", speed_ms=made.speed)
+    inlets = [port.name for port in made.ports if port.kind == "inlet"]
+    seeds = lines.inlet_seeds(body, sorted_, inlets, made.grid.cell_mm)
+    traced = lines.trace(made.grid, U, has_air, job, surfaces, seeds=seeds, still_ms=lines.STILL * made.speed)
+    glb.write_lines(skins, traced, lines.speeds(made.grid, U, has_air, traced), air_told["speed_max_ms"], results.RAMP, out)
+    max_pa = glb.write_friction(skins, results.RAMP, out)
+    (out / "probe.bin").write_bytes(results.probe(skins, job))
+    result = results.through_of(
+        job,
+        word=word,
+        drop_moved=moved,
+        residuals=progress.residuals,
+        iterations=progress.iteration or len(drops),
+        cells=progress.cells or 0,
+        layers_share=progress.layers_share(),
+        yplus=read.yplus(post / "yPlus", re.compile(re.escape(made.wall))),
+        openings=openings,
+        pressure=(low, high),
+        speed_max=air_told["speed_max_ms"],
+        reynolds=_reynolds(job, made, openings),
+        seconds=seconds,
+        versions={"solver": solver.version, "gmsh": surface.gmsh_version()},
+        friction=max_pa,
+        air=air_told,
+        lines=(len(traced), sum(len(line) for line in traced)),
+    )
+    glb.write(skins, low, high, results.RAMP, out)
+    (out / "result.json").write_text(json.dumps(result, allow_nan=False))
+    tell(("read", "Done", 1.0), now=True)
+    return result
 
 
 def sweep(folder: Path) -> None:

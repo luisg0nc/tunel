@@ -94,3 +94,56 @@ def check(result, item_ids):
     for key in ("count", "points"):
         value = result["lines"][key]
         assert isinstance(value, int) and not isinstance(value, bool) and value >= 0, f"lines.{key}"
+
+
+OPENING_KEYS = {"name", "kind", "area_mm2", "flow_m3s", "speed_ms", "pressure_pa", "total_pa", "back_share"}
+
+
+def check_through(result, openings):
+    """A through study's result, `openings` being the (name, kind) of each, in the job's order. The same three keys may
+    be null: none of a through result's own may."""
+    _keys(
+        result,
+        {"protocol", "type", "settled", "residuals", "drop_moved", "iterations", "mesh", "openings", "drop_pa", "split",
+         "pressure", "speed_max_ms", "reynolds", "ramp", "seconds", "versions", "friction", "air", "lines"},
+        "result",
+    )
+    assert result["protocol"] == 1 and result["type"] == "through"
+    assert result["settled"] in ("settled", "nearly", "not settled")
+    _keys(result["residuals"], {"p", "U", "k", "omega"}, "residuals")
+    for key, value in result["residuals"].items():
+        _number(value, f"residuals.{key}")
+    _number(result["drop_moved"], "drop_moved")
+    assert isinstance(result["iterations"], int) and result["iterations"] > 0
+    mesh = result["mesh"]
+    _keys(mesh, {"name", "cells", "layers_share", "yplus"}, "mesh")
+    _number(mesh["layers_share"], "mesh.layers_share", nullable=True)
+    if mesh["yplus"] is not None:
+        _keys(mesh["yplus"], {"min", "mean", "max"}, "mesh.yplus")
+    assert isinstance(result["openings"], list)
+    assert [(o["name"], o["kind"]) for o in result["openings"]] == list(openings)
+    for i, opening in enumerate(result["openings"]):
+        _keys(opening, OPENING_KEYS, f"openings[{i}]")
+        for key in OPENING_KEYS - {"name", "kind"}:
+            _number(opening[key], f"openings[{i}].{key}")
+        assert opening["area_mm2"] > 0 and 0 <= opening["back_share"] <= 1
+    _number(result["drop_pa"], "drop_pa")
+    _keys(result["split"], {name for name, kind in openings if kind == "outlet"}, "split")
+    for name, share in result["split"].items():
+        _number(share, f"split.{name}")
+    _keys(result["pressure"], {"min_pa", "max_pa"}, "pressure")
+    assert result["pressure"]["min_pa"] < result["pressure"]["max_pa"]
+    _number(result["speed_max_ms"], "speed_max_ms")
+    assert result["speed_max_ms"] > 0
+    assert isinstance(result["reynolds"], int) and not isinstance(result["reynolds"], bool) and result["reynolds"] >= 0
+    assert result["ramp"] and all(isinstance(c, str) and len(c) == 7 and c.startswith("#") for c in result["ramp"])
+    _keys(result["seconds"], {"surface", "mesh", "solve"}, "seconds")
+    _keys(result["versions"], {"solver", "gmsh"}, "versions")
+    _keys(result["friction"], {"max_pa"}, "friction")
+    assert result["friction"]["max_pa"] >= 0
+    air = result["air"]
+    _keys(air, {"n", "box_mm", "speed_max_ms", "cp_min", "cp_max", "p_unit"}, "air")
+    assert air["p_unit"] == "Pa"
+    assert all(isinstance(n, int) and 1 <= n <= 160 for n in air["n"]), "air.n"
+    assert air["speed_max_ms"] > 0 and air["cp_min"] < air["cp_max"]
+    _keys(result["lines"], {"count", "points"}, "lines")

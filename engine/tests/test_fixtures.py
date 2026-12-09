@@ -12,8 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from result_schema import check
+from result_schema import check, check_through
+from shapes import TEE
 from test_solve import StandIn, cubes, solver_dir  # noqa: F401 (fixtures)
+from test_solve_through import ThroughStandIn, body, tee_air  # noqa: F401 (a fixture)
 from tunel_kernel import __main__ as engine
 from tunel_kernel import run, surface
 from tunel_kernel.job import read
@@ -36,6 +38,20 @@ def test_the_job_fixture_is_the_readme_s_example():
     text = README.read_text().split("## The job", 1)[1]
     shown = re.search(r"```json\n(.*?)```", text, re.S).group(1)
     assert json.loads(shown) == json.loads((FIXTURES / "job.outside.json").read_text())
+
+
+def test_the_through_job_fixture_reads():
+    job = read(FIXTURES / "job.through.json")
+    assert job.through and [item.id for item in job.items] == ["manifold"]
+    assert [(o.name, o.kind) for o in job.openings] == [("in", "inlet"), ("left", "outlet"), ("right", "outlet")]
+    assert job.openings[0].speed_ms == 6 and job.openings[1].pressure_pa == 0
+    assert job.wind is None and job.up is None and job.ground is None and job.reference is None
+
+
+def test_the_through_job_fixture_is_the_readme_s_example():
+    text = README.read_text().split("## The job, through", 1)[1]
+    shown = re.search(r"```json\n(.*?)```", text, re.S).group(1)
+    assert json.loads(shown) == json.loads((FIXTURES / "job.through.json").read_text())
 
 
 def made(tmp_path, monkeypatch, solver_dir, name, **options):
@@ -78,8 +94,29 @@ def test_the_nulls_fixture_has_every_key_that_may_be_null_null(tmp_path, monkeyp
     assert kept["mesh"]["layers_share"] is None and kept["mesh"]["yplus"] is None and kept["ground"] is None
 
 
+@pytest.mark.real_grid
+def test_the_through_result_fixture_is_what_a_solve_of_the_job_makes(tmp_path, monkeypatch, solver_dir, body):
+    body(TEE, "manifold")
+    monkeypatch.setattr(run, "program", ThroughStandIn(TEE, air=tee_air, split=[0.52, 0.48]))
+    monkeypatch.setattr(surface, "gmsh_version", lambda: "4.15.2")
+    raw = json.loads((FIXTURES / "job.through.json").read_text())
+    raw.update(solver_dir=solver_dir, work_dir=str(tmp_path / "work"))
+    (tmp_path / "job.json").write_text(json.dumps(raw))
+    out = tmp_path / "out"
+    out.mkdir()
+    result = engine.solve(read(tmp_path / "job.json"), out)
+    path = FIXTURES / "result.through.json"
+    if WRITE:
+        path.write_text(json.dumps(result, indent=2) + "\n")
+    kept = json.loads(path.read_text())
+    check_through(kept, [("in", "inlet"), ("left", "outlet"), ("right", "outlet")])
+    same_but_seconds(result, kept)
+    assert kept["split"] == {"left": 0.52, "right": 0.48} and kept["air"]["p_unit"] == "Pa"
+
+
 @pytest.mark.skipif(WRITE, reason="the fixtures are being written")
 def test_the_fixtures_are_committed_whole():
     assert sorted(p.name for p in FIXTURES.iterdir()) == [
-        "air.tiny.bin", "air.tiny.json", "job.outside.json", "result.nulls.json", "result.outside.json",
+        "air.tiny.bin", "air.tiny.json", "job.outside.json", "job.through.json", "result.nulls.json", "result.outside.json",
+        "result.through.json",
     ]
