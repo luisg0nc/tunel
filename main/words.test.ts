@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RESULT } from './testResult'
-import { figure, kmh, liftWords, sentence, verdictOf, wayWords } from './words'
+import { figure, kmh, liftWords, meshWords, sentence, settledWords, trustWords, verdictOf, wayWords } from './words'
 
 describe('the words of a number', () => {
   it('keeps three figures and no trailing zero', () => {
@@ -44,5 +44,22 @@ describe('verdictOf', () => {
     expect(verdictOf({ ...RESULT, mesh: { ...RESULT.mesh, name: 'quick' } })).toBe(
       'Settled: drag 310 N, downforce 88 N at 100 km/h (quick). Good for comparing, not for a final number.'
     )
+  })
+})
+
+describe('how far to trust a result', () => {
+  it('says the mesh, with how close the solve came', () => {
+    expect(meshWords(RESULT)).toBe('Mesh normal: 3012340 cells, wall layers on 82 percent of the skin, y+ from 4 to 190, worst residual 0.00008.')
+  })
+
+  it('says nothing more of a result that settled', () => {
+    expect(settledWords(RESULT)).toBeNull()
+    expect(trustWords(RESULT)).toEqual([meshWords(RESULT)])
+  })
+
+  it('says a result that did not settle is not final, and a quick one is for comparing', () => {
+    const loose = { ...RESULT, settled: 'not settled' as const, mesh: { ...RESULT.mesh, name: 'quick' as const } }
+    expect(settledWords(loose)).toBe('Not settled: the drag still moved by 0.4 percent over the last fifth of the run, and the worst residual was 0.00008. Do not take the forces as final.')
+    expect(trustWords(loose)).toEqual([settledWords(loose), meshWords(loose), 'Good for comparing, not for a final number.'])
   })
 })

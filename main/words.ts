@@ -29,6 +29,24 @@ export const liftWords = (lift_n: number): { word: 'lift' | 'downforce'; n: numb
 /** What the numbers of a result are held to say of how far to trust them. */
 export const FOR_COMPARING = 'Good for comparing, not for a final number.'
 
+type Trusted = Pick<Result, 'settled' | 'residuals' | 'drag_moved' | 'mesh'>
+
+const worstOf = (result: Pick<Result, 'residuals'>): number => Math.max(...Object.values(result.residuals))
+
+/** What a solve that did not settle says of its forces; null for one that did. */
+export function settledWords(result: Trusted): string | null {
+  if (result.settled === 'settled') return null
+  return `${SETTLED[result.settled]}: the drag still moved by ${figure(result.drag_moved * 100)} percent over the last fifth of the run, and the worst residual was ${figure(worstOf(result))}. Do not take the forces as final.`
+}
+
+/** What the mesh was, and how close the solve came. */
+export function meshWords({ mesh, residuals }: Trusted): string {
+  return `Mesh ${mesh.name}: ${mesh.cells} cells, wall layers on ${figure(mesh.layers_share * 100)} percent of the skin, y+ from ${figure(mesh.yplus.min)} to ${figure(mesh.yplus.max)}, worst residual ${figure(worstOf({ residuals }))}.`
+}
+
+/** All of how far to trust a result, in the order a person needs it. */
+export const trustWords = (result: Trusted): string[] => [settledWords(result), meshWords(result), ...(result.mesh.name === 'quick' ? [FOR_COMPARING] : [])].filter((one): one is string => one !== null)
+
 /** "Settled: drag 5.2 N, downforce 88 N at 100 km/h (quick). Good for comparing, not for a final number." */
 export function verdictOf(result: Pick<Result, 'settled' | 'wind' | 'mesh'> & { forces: { total: Pick<Forces, 'drag_n' | 'lift_n'> } }): string {
   const { total } = result.forces

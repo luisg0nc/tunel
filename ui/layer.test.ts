@@ -1,0 +1,256 @@
+// @vitest-environment jsdom
+import * as THREE from 'three'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createLayer } from './layer'
+import { KEPT_RESULT, shown, uiRig } from './testUi'
+
+// jsdom draws on no canvas, and says so at length when asked for one.
+beforeEach(() => vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null))
+afterEach(() => vi.restoreAllMocks())
+
+type Rig = ReturnType<typeof uiRig>
+
+async function drawn(rig: Rig = uiRig(), attach = createLayer(rig.host)) {
+  const at = rig.attach(attach)
+  await vi.waitFor(() => expect(at.group.children.length).toBeGreaterThan(0))
+  return { ...at, rig }
+}
+
+const named = (group: THREE.Object3D, name: string): THREE.Object3D => {
+  const found = group.getObjectByName(name)
+  if (!found) throw new Error(`nothing is named ${name}`)
+  return found
+}
+
+const labels = (group: THREE.Object3D): string[] => {
+  const found: string[] = []
+  group.traverse((one) => {
+    if (one.name === 'chip') found.push(one.userData.text as string)
+  })
+  return found
+}
+
+const boxOf = (object: THREE.Object3D): THREE.Box3 => {
+  object.updateWorldMatrix(true, true)
+  return new THREE.Box3().setFromObject(object, true)
+}
+
+/** The arrow's two ends, as it was made. */
+const ends = (arrow: THREE.Object3D): { from: THREE.Vector3; to: THREE.Vector3 } => {
+  const { from, to } = arrow.userData as { from: number[]; to: number[] }
+  return { from: new THREE.Vector3(...from), to: new THREE.Vector3(...to) }
+}
+
+// The result's length is 4200 mm, its air moves along -x, and the forces' centre is (1900, 0, 310).
+const LENGTH = 4200
+
+describe('the wind', () => {
+  it('is an arrow ahead of the items, along the way the air moves, with its speed', async () => {
+    const { group } = await drawn()
+    const wind = named(group, 'wind')
+    const { from, to } = ends(named(wind, 'arrow'))
+    // The air moves along -x, so ahead of the items is +x of them, and the arrow points back at them.
+    expect(to.x).toBeCloseTo(1900 + 0.7 * LENGTH, 3)
+    expect(from.x).toBeCloseTo(to.x + 0.3 * LENGTH, 3)
+    expect(to.clone().sub(from).normalize().toArray()).toEqual([-1, 0, 0].map((n) => expect.closeTo(n, 6)))
+    expect(to.y).toBeCloseTo(0, 6)
+    expect(to.z).toBeCloseTo(310, 6)
+    expect(labels(wind)).toEqual(['100 km/h'])
+  })
+
+  it('follows a wind that is turned', async () => {
+    const rig = uiRig()
+    rig.shown = shown(3, {}, { ...KEPT_RESULT, wind: { speed_ms: 10, direction: [0, 0, -1] } })
+    const { group } = await drawn(rig)
+    const { from, to } = ends(named(named(group, 'wind'), 'arrow'))
+    expect(to.clone().sub(from).normalize().z).toBeCloseTo(-1, 6)
+    expect(from.z).toBeGreaterThan(to.z)
+    expect(labels(named(group, 'wind'))).toEqual(['36 km/h'])
+  })
+})
+
+describe('the ground', () => {
+  it('is a grid across the way up, at its offset along up, under the forces', async () => {
+    const { group } = await drawn()
+    const grid = named(named(group, 'ground'), 'grid') as THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>
+    const at = grid.geometry.getAttribute('position')
+    expect(at.count).toBe(2 * 2 * 13)
+    for (let i = 0; i < at.count; i++) expect(at.getZ(i)).toBeCloseTo(-40, 4)
+    const box = boxOf(grid)
+    expect((box.min.x + box.max.x) / 2).toBeCloseTo(1900, 3)
+    expect(box.max.x - box.min.x).toBeCloseTo(12 * (LENGTH / 4), 3)
+    expect(grid.material.transparent).toBe(true)
+    expect(grid.material.opacity).toBeLessThan(0.6)
+  })
+
+  it('is not there for free air', async () => {
+    const rig = uiRig()
+    rig.shown = shown(3, {}, { ...KEPT_RESULT, ground: null })
+    const { group } = await drawn(rig)
+    expect(group.getObjectByName('ground')).toBeUndefined()
+  })
+
+  it('lies across a way up that is not z', async () => {
+    const rig = uiRig()
+    rig.shown = shown(3, {}, { ...KEPT_RESULT, up: [0, 1, 0], ground: { offset_mm: 100, moving: true } })
+    const { group } = await drawn(rig)
+    const at = (named(named(group, 'ground'), 'grid') as THREE.LineSegments).geometry.getAttribute('position')
+    for (let i = 0; i < at.count; i++) expect(at.getY(i)).toBeCloseTo(100, 4)
+  })
+})
+
+describe('the forces', () => {
+  it("is an arrow from each item's centre of force, along the force, the strongest at 0.35 of the length, with its size", async () => {
+    const { group } = await drawn()
+    const body = named(group, 'force:body')
+    const { from, to } = ends(named(body, 'arrow'))
+    expect(from.toArray()).toEqual([1800, 0, 300])
+    // The body's force is the strongest: (-250.2, 0.4, -60).
+    expect(to.clone().sub(from).length()).toBeCloseTo(0.35 * LENGTH, 3)
+    const along = to.clone().sub(from).normalize()
+    expect(along.x).toBeLessThan(-0.95)
+    expect(along.z).toBeLessThan(0)
+    expect(labels(body)).toEqual(['body 257 N'])
+  })
+
+  it('draws a weaker force shorter, in proportion', async () => {
+    const { group } = await drawn()
+    const a = ends(named(named(group, 'force:body'), 'arrow'))
+    const b = ends(named(named(group, 'force:wing'), 'arrow'))
+    const ratio = b.to.clone().sub(b.from).length() / a.to.clone().sub(a.from).length()
+    expect(ratio).toBeCloseTo(Math.hypot(60, 0.4, 28) / Math.hypot(250.2, 0.4, 60), 3)
+  })
+
+  it('draws no force that is none', async () => {
+    const rig = uiRig()
+    const items = structuredClone(KEPT_RESULT.forces.items)
+    items.wing!.force_n = [0, 0, 0]
+    rig.shown = shown(3, {}, { ...KEPT_RESULT, forces: { ...KEPT_RESULT.forces, items } })
+    const { group } = await drawn(rig)
+    expect(group.getObjectByName('force:wing')).toBeUndefined()
+    expect(group.getObjectByName('force:body')).toBeDefined()
+  })
+
+  it('is solid fills in the accent, drawn over everything and never picked', async () => {
+    const { group } = await drawn()
+    const arrow = named(named(group, 'force:body'), 'arrow')
+    for (const mesh of arrow.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[]) {
+      expect(mesh.material.depthTest).toBe(false)
+      expect(mesh.renderOrder).toBeGreaterThan(100)
+      expect(mesh.material.color.getHexString()).toBe('f5c400')
+    }
+    const hits: THREE.Intersection[] = []
+    ;(arrow.children[0] as THREE.Mesh).raycast(new THREE.Raycaster(), hits)
+    expect(hits).toEqual([])
+  })
+
+  it('has the length it needs when the result gives none', async () => {
+    const rig = uiRig()
+    rig.shown = shown(3, {}, { ...KEPT_RESULT, reference: { ...KEPT_RESULT.reference, length_mm: 0 } })
+    const { group } = await drawn(rig)
+    const { from, to } = ends(named(named(group, 'force:body'), 'arrow'))
+    expect(to.clone().sub(from).length()).toBeCloseTo(350, 3)
+  })
+})
+
+describe('what it reads', () => {
+  it('asks for the build its scene says, and again when the scene says another', async () => {
+    const { rig, group } = await drawn()
+    expect(rig.calls).toEqual([['study', { item: 's1', build: 3 }]])
+    rig.shown = shown(4)
+    rig.built(4)
+    await vi.waitFor(() => expect(rig.calls).toHaveLength(2))
+    expect(rig.calls[1]).toEqual(['study', { item: 's1', build: 4 }])
+    expect(group.children.length).toBeGreaterThan(0)
+  })
+
+  it('draws nothing for a scene with no build, and nothing of an older build for one that cannot be read', async () => {
+    const { rig, group } = await drawn()
+    rig.built(null)
+    await vi.waitFor(() => expect(group.children).toHaveLength(0))
+    rig.fails = true
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    rig.built(5)
+    await vi.waitFor(() => expect(error).toHaveBeenCalled())
+    expect(group.children).toHaveLength(0)
+  })
+
+  it('does not wait for a second look at the same build', async () => {
+    const rig = uiRig()
+    const attach = createLayer(rig.host)
+    await drawn(rig, attach)
+    const again = rig.attach(attach)
+    // Drawn at once from what was read, with no answer to wait for.
+    expect(again.group.children.length).toBeGreaterThan(0)
+  })
+
+  it('draws a new answer in place of the old, and tells the scene', async () => {
+    const { rig } = await drawn()
+    const before = rig.redraws
+    rig.shown = shown(4)
+    rig.built(4)
+    await vi.waitFor(() => expect(rig.redraws).toBeGreaterThan(before))
+  })
+
+  it('draws nothing for a build that is no good one', async () => {
+    const rig = uiRig()
+    rig.shown = { drawn: null, outOfDate: null }
+    const at = rig.attach(createLayer(rig.host))
+    await vi.waitFor(() => expect(rig.calls).toHaveLength(1))
+    expect(at.group.children).toHaveLength(0)
+  })
+})
+
+describe('an alternate content', () => {
+  it('has no arrows, and asks for nothing', () => {
+    const rig = uiRig()
+    rig.alternate = 'wire'
+    const { group, detach } = rig.attach(createLayer(rig.host))
+    expect(group.children).toHaveLength(0)
+    expect(rig.calls).toEqual([])
+    expect(rig.listening()).toBe(0)
+    detach()
+  })
+})
+
+describe('letting go', () => {
+  it('takes the arrows off and listens to nothing more', async () => {
+    const { group, detach, rig } = await drawn()
+    expect(rig.listening()).toBeGreaterThan(0)
+    detach()
+    expect(group.children).toHaveLength(0)
+    expect(rig.listening()).toBe(0)
+    rig.built(9)
+    expect(group.children).toHaveLength(0)
+  })
+
+  it('frees what it made', async () => {
+    const { group, detach } = await drawn()
+    const geometries: THREE.BufferGeometry[] = []
+    group.traverse((one) => {
+      const { geometry } = one as THREE.Mesh
+      if (geometry && !(one as THREE.Sprite).isSprite) geometries.push(geometry)
+    })
+    const freed = geometries.map((one) => vi.spyOn(one, 'dispose'))
+    detach()
+    expect(freed.length).toBeGreaterThan(0)
+    for (const spy of freed) expect(spy).toHaveBeenCalled()
+  })
+
+  it('does not draw an answer that comes after it was let go', async () => {
+    const rig = uiRig()
+    const at = rig.attach(createLayer(rig.host))
+    at.detach()
+    await new Promise((done) => setTimeout(done, 20))
+    expect(at.group.children).toHaveLength(0)
+  })
+})
+
+describe('its sizes', () => {
+  it('keep the words and the dots the same size on screen, whatever the camera is', async () => {
+    const { group } = await drawn()
+    const chip = named(group, 'wind').getObjectByName('chip') as THREE.Sprite
+    expect(chip.onBeforeRender).toBeTypeOf('function')
+    expect(chip.frustumCulled).toBe(false)
+  })
+})

@@ -15,16 +15,16 @@ import { EngineFailed } from './engine'
 import { framesOf, buildsOf, dataOf, solvedOf, staleOf } from './solved'
 import { jobOf } from './job'
 import type { Result } from './protocol'
+import { moveWatch, REBUILD_NOTE } from './window'
 import { FLOW_FILE, FLOW_MAX_BYTES, type Flow, itemsNamed, readFlow, template } from './study'
-import { figure, SETTLED, verdictOf } from './words'
+import { meshWords, settledWords, verdictOf } from './words'
 
 /** How long torno has to make a part's STEP. */
 export const TORNO_MS = 120_000
 const MOST_ITEMS = 16
 /** The id of a thing a skin is made of: an item's, and nothing else. */
 const ITEM_ID = /^[a-z][a-z0-9-]{0,39}$/
-/** What a study's record says of a build asked for with nothing changed, from the panel or from `tunel_rebuild`. */
-export const REBUILD_NOTE = 'built again as it is'
+export { REBUILD_NOTE }
 const MOVED_NOTE = 'an item moved'
 
 /** A build that cannot go on: one problem or more, the first of which is the verdict. */
@@ -82,22 +82,8 @@ function legendOf(result: Result): Legend {
 
 /** How far to trust it, as notes to the build: the numbers behind the first word of the verdict. */
 function trustOf(result: Result): BuildProblem[] {
-  const { settled, residuals, drag_moved, mesh } = result
-  const worst = Math.max(...Object.values(residuals))
-  const notes: BuildProblem[] = []
-  if (settled !== 'settled') {
-    notes.push({
-      code: 'settled',
-      severity: 'warning',
-      message: `${SETTLED[settled]}: the drag still moved by ${figure(drag_moved * 100)} percent over the last fifth of the run, and the worst residual was ${figure(worst)}. Do not take the forces as final.`
-    })
-  }
-  notes.push({
-    code: 'trust',
-    severity: 'info',
-    message: `Mesh ${mesh.name}: ${mesh.cells} cells, wall layers on ${figure(mesh.layers_share * 100)} percent of the skin, y+ from ${figure(mesh.yplus.min)} to ${figure(mesh.yplus.max)}, worst residual ${figure(worst)}.`
-  })
-  return notes
+  const settled = settledWords(result)
+  return [...(settled === null ? [] : [{ code: 'settled', severity: 'warning' as const, message: settled }]), { code: 'trust', severity: 'info' as const, message: meshWords(result) }]
 }
 
 // ---- The build. ----
@@ -190,6 +176,7 @@ function describeRef(ctx: TunelCtx, ref: Ref, item: ItemInfo, project: ProjectRe
 }
 
 export function flowKind(ctx: TunelCtx): KindDef {
+  const moved = moveWatch(ctx)
   return {
     kind: 'flow',
     name: 'Flow study',
@@ -212,6 +199,7 @@ export function flowKind(ctx: TunelCtx): KindDef {
       const { flow } = readFlow(text)
       const items = flow?.items ?? itemsNamed(text)
       if (items.length === 0) return { items: [] }
+      moved(project, item.id, items)
       // A move of an item is no build. A quick study is built again for one; a slower one says it is out of date.
       if (flow?.mesh === 'quick') askAgainIfMoved(ctx, project, item.id, items)
       return { items, placedWith: items[0], onChange: flow?.mesh === 'quick' ? 'build' : 'wait' }
