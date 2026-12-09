@@ -7,6 +7,7 @@ import type { TunelCtx } from './context'
 import { engineOf, standInOf } from './engine'
 import { registerKind } from './kind'
 import { registerPrompt } from './prompt'
+import { registerProbe } from './probe'
 import { checkReady, MAKE, OPTIONAL, type ReadyDeps } from './ready'
 import { registerTools } from './tools'
 import { tornoOf } from './torno'
@@ -40,6 +41,7 @@ export function activate(host: MainHost): void {
   const areas = [registerKind, registerTools, registerPrompt]
   for (const register of areas) register(ctx)
   registerWindow(ctx)
+  registerProbe(ctx)
   // A run that was killed left its case in the cache: nothing of the last run is wanted now.
   void kept(clearCases(host)).catch((e: unknown) => host.log(`tunel: its cases could not be cleared: ${e instanceof Error ? e.message : String(e)}`))
 

@@ -2,13 +2,16 @@
 // ahead of the items, along the way the air moves; the ground as a faint grid where the solve put it; and an arrow
 // from the centre of the force on each item, along that force and as long as it is strong, with its size. Everything is
 // sized by the length the coefficients were held to, and the words are drawn in pixels. It reads the numbers of the
-// build its scene says to draw from the main side (`window.ts`), and again when the scene says it is another. Under an
-// alternate content of the item it draws nothing.
+// build its scene says to draw from the main side (`window.ts`), and again when the scene says it is another. The probe
+// is in it too, on the main content and on the friction alternate (`probe.ts`); under any other alternate it draws nothing,
+// and under friction nothing but the probe.
 
 import type { Layer, LayerContext, UiHost } from '@molda/sdk/ui'
 import type * as Three from 'three'
+import type { ProbeAnswer } from '../main/probe'
 import type { FlowShown } from '../main/window'
 import { figure, kmh } from '../main/words'
+import { attachProbe, type ProbeAsk } from './probe'
 
 type Drawn = NonNullable<FlowShown['drawn']>
 
@@ -188,7 +191,7 @@ function drawer(three: typeof Three, scheme: Colours, length: number) {
     })
   }
 
-  return { wind, ground, forces }
+  return { wind, ground, forces, chip }
 }
 
 /** What a study is drawn with: the length that sizes it, which is the thing's, and never nothing. */
@@ -198,6 +201,30 @@ function objects(three: typeof Three, drawn: Drawn): Three.Object3D[] {
   const make = drawer(three, colours(), lengthOf(drawn))
   const ground = make.ground(drawn)
   return [make.wind(drawn), ...(ground ? [ground] : []), ...make.forces(drawn)]
+}
+
+/** How much bigger than the skin's box the target that hears the pointer is, so that no edge of it is missed: a share and mm. */
+const BOX_MARGIN = 0.02
+const BOX_MARGIN_MM = 1
+
+/**
+ * Whether something the layer drew itself is in front of the skin the pointer's ray meets, `t` along it: an arrow or a
+ * line of the grid, which the app never picks. It raycasts the objects as they are, since the layer made them unpickable.
+ * The group is in the item's frame, whose lengths are the host's, so `t` is a distance in the world too.
+ */
+function drawnBefore(three: typeof Three, group: Three.Group, skip: Three.Object3D | null, ray: ProbeAsk['ray'], t: number): boolean {
+  group.updateWorldMatrix(true, true)
+  const caster = new three.Raycaster(new three.Vector3(...ray.origin).applyMatrix4(group.matrixWorld), new three.Vector3(...ray.direction).transformDirection(group.matrixWorld))
+  caster.params.Line.threshold = 2
+  const hits: Three.Intersection[] = []
+  group.traverse((one) => {
+    if (one === skip) return
+    const kind = one as Three.Mesh & Three.Line & { isSprite?: boolean }
+    if (kind.isSprite) return
+    if (kind.isMesh) three.Mesh.prototype.raycast.call(kind, caster, hits)
+    else if (kind.isLine) three.Line.prototype.raycast.call(kind, caster, hits)
+  })
+  return hits.some((hit) => hit.distance < t)
 }
 
 function dispose(object: Three.Object3D): void {
@@ -212,13 +239,6 @@ function dispose(object: Three.Object3D): void {
   })
 }
 
-function clear(group: Three.Group): void {
-  for (const child of [...group.children]) {
-    dispose(child)
-    group.remove(child)
-  }
-}
-
 export function createLayer(host: UiHost): (layer: Layer, ctx: LayerContext) => () => void {
   /**
    * What was last drawn of each study, by project and item. The next scene of it starts with that: a scene a picture is
@@ -227,19 +247,30 @@ export function createLayer(host: UiHost): (layer: Layer, ctx: LayerContext) => 
   const last = new Map<string, Drawn>()
 
   return (layer, ctx) => {
-    // What the item draws instead of the flow has none of its arrows.
-    if (ctx.alternate !== null) return () => {}
+    // What the item draws instead of the flow has none of its arrows, and only friction has the probe.
+    if (ctx.alternate !== null && ctx.alternate !== 'friction') return () => {}
+    const three = host.scene.three
+    const arrows = ctx.alternate === null
     const { project, item } = ctx
     const key = `${project.id} ${item.id}`
     const kept = last.get(key)
     // Another build's would be drawn as this one's, as in a side of Compare.
-    let held = kept && kept.build === ctx.build?.number ? kept : null
+    let held = arrows && kept && kept.build === ctx.build?.number ? kept : null
     let live = true
     let asked = 0
+    /** What this layer drew of its own, apart from the probe's label and the target. */
+    let mine: Three.Object3D[] = []
+    /** Where the pointer is heard by on friction, which has nothing to pick: the box of the skin, not drawn. */
+    const area = arrows ? null : new three.Mesh(new three.BufferGeometry(), new three.MeshBasicMaterial({ visible: false }))
+    if (area) area.frustumCulled = false
 
     function draw(): void {
-      clear(layer.group)
-      if (held) layer.group.add(...objects(host.scene.three, held))
+      for (const one of mine) {
+        dispose(one)
+        layer.group.remove(one)
+      }
+      mine = held && arrows ? objects(three, held) : []
+      if (mine.length > 0) layer.group.add(...mine)
       layer.redraw()
     }
 
@@ -266,9 +297,57 @@ export function createLayer(host: UiHost): (layer: Layer, ctx: LayerContext) => 
       }
     }
 
+    /** Puts the target over the skin of the build drawn, or takes it away where there is none. */
+    function cover(box: { min: number[]; max: number[] } | null): void {
+      if (!area) return
+      if (!box) {
+        layer.targets.remove(area)
+        layer.group.remove(area)
+        area.geometry.dispose()
+        area.geometry = new three.BufferGeometry()
+        return
+      }
+      const size = [0, 1, 2].map((k) => (box.max[k]! - box.min[k]!) * (1 + BOX_MARGIN) + 2 * BOX_MARGIN_MM)
+      area.geometry.dispose()
+      area.geometry = new three.BoxGeometry(size[0], size[1], size[2])
+      area.position.set(...([0, 1, 2].map((k) => (box.min[k]! + box.max[k]!) / 2) as [number, number, number]))
+      area.updateMatrixWorld()
+      if (area.parent !== layer.group) {
+        layer.group.add(area)
+        layer.targets.add(area)
+      }
+    }
+
+    async function readBox(): Promise<void> {
+      const turn = ++asked
+      const build = ctx.build?.number
+      if (build === undefined) return cover(null)
+      try {
+        const box = await host.call<{ min: number[]; max: number[] } | null>('skinBox', { study: item.id, build })
+        if (live && turn === asked) cover(box)
+      } catch (e) {
+        console.error(e)
+        if (live && turn === asked) cover(null)
+      }
+    }
+
+    const make = drawer(three, colours(), 1)
+    const probe = attachProbe(layer, {
+      study: item.id,
+      alternate: ctx.alternate,
+      nodes: () => (held ? Object.keys(held.parts) : []),
+      target: area,
+      build: () => ctx.build?.number ?? null,
+      ask: (body) => host.call<ProbeAnswer | null>('probe', body),
+      behind: (ray, t) => drawnBefore(three, layer.group, area, ray, t),
+      label: (text, at) => make.chip(text, new three.Vector3(...at)),
+      dispose
+    })
+
     const theme = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null
     theme?.addEventListener('change', draw)
-    const off = ctx.onBuild(() => void read())
+    const look = arrows ? read : readBox
+    const off = ctx.onBuild(() => void look())
     if (held) draw()
     // A canvas draws with what has loaded and asks for nothing, so the labels are drawn again once their face is there.
     void document.fonts?.load(`${CHIP_FONT_PX}px ${colours().font}`).then(
@@ -277,12 +356,23 @@ export function createLayer(host: UiHost): (layer: Layer, ctx: LayerContext) => 
       },
       () => {}
     )
-    void read()
+    void look()
     return () => {
       live = false
+      probe()
       off()
       theme?.removeEventListener('change', draw)
-      clear(layer.group)
+      for (const one of mine) {
+        dispose(one)
+        layer.group.remove(one)
+      }
+      mine = []
+      if (area) {
+        layer.targets.remove(area)
+        layer.group.remove(area)
+        area.geometry.dispose()
+        ;(area.material as Three.Material).dispose()
+      }
     }
   }
 }

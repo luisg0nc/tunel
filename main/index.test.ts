@@ -151,7 +151,7 @@ describe('activate', () => {
     activate(host)
     expect(kinds).toEqual(['flow'])
     expect(tools).toEqual(['result', 'studies', 'rebuild'])
-    expect(handled.sort()).toEqual(['rebuild', 'study'])
+    expect(handled.sort()).toEqual(['probe', 'rebuild', 'skinBox', 'study'])
     expect(contributed).toHaveLength(1)
   })
 

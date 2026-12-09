@@ -213,6 +213,114 @@ describe('an alternate content', () => {
   })
 })
 
+describe('the probe', () => {
+  const answer = (t: number, point: [number, number, number] = [1500, 0, 5000 - t]) => ({ cp: -0.42, pa: -196, shear_pa: 1.3, node: 'body', point, t })
+  const probes = (rig: Rig): unknown[] => rig.calls.filter(([op]) => op === 'probe').map(([, body]) => body)
+  /** The words of the probe's label, if there is one: it is the chip that says Cp. */
+  const said = (group: THREE.Object3D): string[] => labels(group).filter((text) => text.startsWith('Cp '))
+
+  it('asks of the ray when the pointer is over an item\'s skin, and says the values at the point', async () => {
+    const { rig, group } = await drawn()
+    // Past the end of the arrows: the body's force reaches back to about x = 370.
+    rig.probed = answer(4900, [100, 0, 100])
+    rig.move('s1/body', null, 100)
+    await vi.waitFor(() => expect(said(group)).toEqual(['Cp -0.42, -196 Pa, shear 1.3 Pa']))
+    expect(probes(rig)).toEqual([{ study: 's1', build: 3, ray: { origin: [100, 0, 5000], direction: [0, 0, -1] }, node: 'body' }])
+    expect(group.children.filter((one) => one.name === 'chip').at(-1)!.position.toArray()).toEqual([100, 0, 100])
+  })
+
+  // Review Focus 4: the ground's grid and the arrows are not picked, so a pointer over one has no skin to ask of.
+  it('asks nothing for a pointer that is on no skin, as over the ground\'s grid, and shows nothing', async () => {
+    const { rig, group } = await drawn()
+    rig.probed = answer(4900, [1500, 0, 100])
+    rig.move(null, null, 1500)
+    rig.move('s1/F3', null, 1500)
+    await new Promise((done) => setTimeout(done, 120))
+    expect(probes(rig)).toEqual([])
+    expect(said(group)).toEqual([])
+  })
+
+  it('shows nothing where one of its own arrows is in front of the skin the ray meets, and the values where it is behind', async () => {
+    const { rig, group } = await drawn()
+    // The body's force runs from (1800, 0, 300) back along -x, a little down: the ray at x = 1500 meets it near z = 300.
+    rig.probed = answer(4900, [1500, 0, 100])
+    rig.move('s1/body', null, 1500)
+    await vi.waitFor(() => expect(probes(rig)).toHaveLength(1))
+    await new Promise((done) => setTimeout(done, 20))
+    expect(said(group)).toEqual([])
+    // A skin at 1000 mm up is over the arrow.
+    rig.probed = answer(4000, [1500, 0, 1000])
+    rig.move('s1/body', null, 1500)
+    await vi.waitFor(() => expect(said(group)).toHaveLength(1), { timeout: 2000 })
+  })
+
+  it('is taken off with the layer, label and all', async () => {
+    const { rig, group, detach } = await drawn()
+    rig.probed = answer(4000, [1500, 0, 1000])
+    rig.move('s1/body', null, 1500)
+    await vi.waitFor(() => expect(said(group)).toHaveLength(1))
+    detach()
+    expect(group.children).toHaveLength(0)
+    expect(rig.pointers.size).toBe(0)
+  })
+})
+
+describe('the friction alternate', () => {
+  it('has no arrows, a target of the skin\'s box, and asks of the ray when the pointer is on it', async () => {
+    const rig = uiRig()
+    rig.alternate = 'friction'
+    rig.box = { min: [0, 0, 0], max: [250, 100, 100] }
+    rig.probed = { cp: 0.12, pa: 58.7, shear_pa: 3.2, node: 'wing', point: [200, 50, 100], t: 4900 }
+    const { group } = rig.attach(createLayer(rig.host))
+    await vi.waitFor(() => expect(rig.targets.size).toBe(1))
+    const [hit] = [...rig.targets] as THREE.Mesh[]
+    expect(group.children).toEqual([hit])
+    // The target covers the skin's box, and is not drawn.
+    const box = new THREE.Box3().setFromObject(hit)
+    expect(box.min.toArray().every((n, k) => n <= [0, 0, 0][k]!)).toBe(true)
+    expect(box.max.toArray().every((n, k) => n >= [250, 100, 100][k]!)).toBe(true)
+    expect((hit.material as THREE.Material).visible).toBe(false)
+    expect(rig.calls).toEqual([['skinBox', { study: 's1', build: 3 }]])
+    rig.move(null, hit, 200)
+    await vi.waitFor(() => expect(labels(group)).toEqual(['Cp 0.12, 58.7 Pa, shear 3.2 Pa']))
+    expect(rig.calls.at(-1)).toEqual(['probe', { study: 's1', build: 3, ray: { origin: [200, 0, 5000], direction: [0, 0, -1] } }])
+  })
+
+  it('has nothing to hear the pointer by for a build with no skin, and no probe then', async () => {
+    const rig = uiRig()
+    rig.alternate = 'friction'
+    const { group } = rig.attach(createLayer(rig.host))
+    await vi.waitFor(() => expect(rig.calls).toHaveLength(1))
+    await new Promise((done) => setTimeout(done, 20))
+    expect(rig.targets.size).toBe(0)
+    expect(group.children).toHaveLength(0)
+  })
+
+  it('takes its target and its words off with the layer, and frees the target', async () => {
+    const rig = uiRig()
+    rig.alternate = 'friction'
+    rig.box = { min: [0, 0, 0], max: [250, 100, 100] }
+    const { group, detach } = rig.attach(createLayer(rig.host))
+    await vi.waitFor(() => expect(rig.targets.size).toBe(1))
+    const [hit] = [...rig.targets] as THREE.Mesh[]
+    const freed = vi.spyOn(hit.geometry, 'dispose')
+    detach()
+    expect(rig.targets.size).toBe(0)
+    expect(group.children).toHaveLength(0)
+    expect(freed).toHaveBeenCalled()
+    expect(rig.pointers.size).toBe(0)
+  })
+
+  it('draws no arrow, and the flow lines have no layer at all', async () => {
+    const rig = uiRig()
+    rig.alternate = 'lines'
+    const { group } = rig.attach(createLayer(rig.host))
+    expect(group.children).toHaveLength(0)
+    expect(rig.listening()).toBe(0)
+    expect(rig.calls).toEqual([])
+  })
+})
+
 describe('letting go', () => {
   it('takes the arrows off and listens to nothing more', async () => {
     const { group, detach, rig } = await drawn()

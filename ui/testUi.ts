@@ -2,9 +2,10 @@
 // UI's host as they ask for, over the real three.js. Not part of the module.
 
 import type { BuildState } from '@molda/sdk'
-import type { Layer, LayerContext, UiHost, ViewContext } from '@molda/sdk/ui'
+import type { Layer, LayerContext, LayerPointer, UiHost, ViewContext } from '@molda/sdk/ui'
 import * as THREE from 'three'
 import { FRAMES, RESULT, STAND } from '../main/testResult'
+import type { ProbeAnswer } from '../main/probe'
 import type { FlowShown } from '../main/window'
 import type { KeptResult } from '../main/solved'
 import { trustWords, verdictOf } from '../main/words'
@@ -43,6 +44,16 @@ export function uiRig() {
     shown: shown() as FlowShown,
     /** When set, the main side's answer fails. */
     fails: false,
+    /** What the main side answers of a ray, and of the box of the skin. */
+    probed: null as ProbeAnswer | null,
+    box: null as { min: number[]; max: number[] } | null,
+    /** What the attached layer hears of the pointer, and the objects it made its targets. */
+    pointers: new Set<(e: LayerPointer) => void>(),
+    targets: new Set<THREE.Object3D>(),
+    /** The pointer moves over `ref` and `target`, along a ray from above at x. */
+    move(ref: string | null, target: THREE.Object3D | null = null, x = 0, point: number[] | null = ref ? [x, 0, 100] : null): void {
+      for (const fn of [...rig.pointers]) fn({ type: 'move', ref, point, target, ray: { origin: [x, 0, 5000], direction: [0, 0, -1] } } as unknown as LayerPointer)
+    },
     calls: [] as Array<[string, unknown]>,
     /** The build a layer's context says to draw. */
     build: 3 as number | null,
@@ -62,15 +73,15 @@ export function uiRig() {
     send(event: string, body: unknown): void {
       for (const one of [...hearing]) if (one.event === event) one.fn(body)
     },
-    listening: (): number => building.size + hearing.size + drawing.size,
+    listening: (): number => building.size + hearing.size + drawing.size + rig.pointers.size,
     host: undefined as unknown as UiHost,
     attach(attach: (layer: Layer, ctx: LayerContext) => () => void) {
       const group = new THREE.Group()
       const detach = attach(
         {
           group,
-          onPointer: () => () => {},
-          targets: { add: () => {}, remove: () => {} },
+          onPointer: (fn: (e: LayerPointer) => void) => (rig.pointers.add(fn), () => void rig.pointers.delete(fn)),
+          targets: { add: (object: THREE.Object3D) => void rig.targets.add(object), remove: (object: THREE.Object3D) => void rig.targets.delete(object) },
           redraw: () => void rig.redraws++
         } as unknown as Layer,
         {
@@ -92,7 +103,7 @@ export function uiRig() {
     call: async (op: string, body: unknown) => {
       rig.calls.push([op, body])
       if (rig.fails) throw new Error('refused')
-      return structuredClone(op === 'study' ? rig.shown : null)
+      return structuredClone(op === 'study' ? rig.shown : op === 'probe' ? rig.probed : op === 'skinBox' ? rig.box : null)
     },
     builds: {
       on: (item: string, fn: (state: BuildState) => void) => {
