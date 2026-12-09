@@ -78,10 +78,12 @@ def _skin_files(folder: Path, name: str) -> list[Path]:
     return []
 
 
-def _skin(work: Path, item_id: str, name: str, speed: float, density: float, in_pa: bool = False) -> tuple[glb.Skin, tuple[float, float]]:
+def _skin(
+    work: Path, item_id: str, name: str, speed: float, density: float, in_pa: bool = False, p_ref: float = 0.0
+) -> tuple[glb.Skin, tuple[float, float]]:
     """The item's skin with the pressure coefficient and the wall shear stress (Pa) at each point, and the least and
     most coefficient as the solver wrote them, before they are spread to the points. With `in_pa`, the pressure in Pa
-    in the coefficient's place."""
+    in the coefficient's place. `p_ref` is the free stream's pressure (over density), which the coefficient is from."""
     files = _skin_files(work / "postProcessing" / "skin", name)
     if not files:
         raise EngineError("crash", f"The solver wrote no pressure on the skin of {item_id}.", "read")
@@ -91,8 +93,8 @@ def _skin(work: Path, item_id: str, name: str, speed: float, density: float, in_
         fields.update(more)
     if "p" not in fields or points is None or not len(triangles):
         raise EngineError("crash", f"The solver wrote no pressure on the skin of {item_id}.", "read")
-    # The solver's pressure is over density and 0 far away, so this is the pressure coefficient.
-    written = fields["p"] * density if in_pa else fields["p"] / (0.5 * speed**2)
+    # The solver's pressure is over density: less the free stream's, over half the speed squared, it is the coefficient.
+    written = fields["p"] * density if in_pa else (fields["p"] - p_ref) / (0.5 * speed**2)
     per_face = len(written) == len(triangles) and len(triangles) != len(points)
     cp = glb.at_points(points, triangles, written) if per_face else written
     # The wall shear stress of incompressible flow is over density too: its size with the density is in Pa.
@@ -117,6 +119,30 @@ def _air(post: Path, made: case.Case, log: Path) -> tuple[np.ndarray, np.ndarray
             told.write(f"\n== tunel: no air was sampled, so the cut and the flow lines are empty: {error}\n")
         count = made.grid.count()
         return np.full((count, 3), np.nan), np.full(count, np.nan), np.zeros(count, dtype=bool)
+
+
+def _wrong_air(job: Job, patches: dict[str, int]) -> str | None:
+    """Whether the mesher kept the wrong air, by checkMesh's table of the patches that kept faces: the mesher keeps the
+    region round its point whatever it is, and the solver's own words for it are of something else. Outside, the box's
+    faces must keep some; through, the block's none. Nothing is said where no table was read."""
+    if not patches:
+        return None
+    if job.through:
+        return "The mesh kept the air outside the body, not the air inside it." if patches.get(case.OUTSIDE, 0) else None
+    if not any(patches.get(face, 0) for face in case.FAR_FACES):
+        return "The mesh kept the inside of a part, not the air round it."
+    return None
+
+
+def _free_stream(post: Path, log: Path) -> float:
+    """The free stream's pressure (over density): the inlet's mean at the last iteration. Only the outlet is held at 0,
+    so the free stream carries the losses of the whole box. Where the solver wrote none, 0, and `run.log` says so."""
+    try:
+        return float(read.series(post / case.FREESTREAM)["areaAverage(p)"][-1])
+    except (OSError, ValueError, KeyError, IndexError) as error:
+        with open(log, "a") as told:
+            told.write(f"\n== tunel: no pressure of the free stream was read, so it is taken as 0: {error!r}\n")
+        return 0.0
 
 
 def solve(job: Job, out: Path) -> dict[str, Any]:
@@ -213,6 +239,8 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
                 broken = next((line.strip() for line in tail if _BROKEN.match(line)), None)
                 if broken or progress.cells == 0:
                     raise EngineError("mesh", f"The mesh failed its check: {broken or 'it has no cells'}", "mesh")
+                if wrong := _wrong_air(job, progress.patches):
+                    raise EngineError("mesh", wrong, "mesh")
         seconds["solve"] = time.monotonic() - solve_started
 
         tell(("read", "Reading the results", STAGES["solve"]), now=True)
@@ -226,7 +254,8 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
             raise EngineError("crash", f"The solver's forces cannot be read: {error}", "read") from None
         drag_axis = np.asarray(job.wind.direction)
         word, moved = results.settled(progress.residuals, whole["force"] @ drag_axis)
-        drawn = [_skin(made.folder, s.id, name, job.wind.speed_ms, job.air.density) for s, name in zip(surfaces, made.names)]
+        p_ref = _free_stream(post, log)
+        drawn = [_skin(made.folder, s.id, name, job.wind.speed_ms, job.air.density, p_ref=p_ref) for s, name in zip(surfaces, made.names)]
         # One vertex order for flow.glb, friction.glb, the skin of lines.glb and probe.bin, small whatever the mesher made.
         skins = glb.coarser([skin for skin, _ in drawn])
         cp_low = min(low for _, (low, _) in drawn)
@@ -237,7 +266,7 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
             return results.force_entry(job, force, moment, made.centre, near, area)
 
         U, p, has_air = _air(post, made, log)
-        air_told = air.write(made.grid, U, p, has_air, job, out / "air.bin")
+        air_told = air.write(made.grid, U, p - p_ref, has_air, job, out / "air.bin")
         traced = lines.trace(made.grid, U, has_air, job, surfaces)
         glb.write_lines(skins, traced, lines.speeds(made.grid, U, has_air, traced), air_told["speed_max_ms"], results.RAMP, out)
         max_pa = glb.write_friction(skins, results.RAMP, out)

@@ -1,0 +1,6 @@
+Checking patch topology for multiply connected surfaces...
+                   Patch    Faces   Points  Surface topology
+                air_wall   106329   109711  ok (non-closed singly connected)
+          air_opening_in     3837     4025  ok (non-closed singly connected)
+         air_opening_out     3837     4027  ok (non-closed singly connected)
+                    ".*"   114003   117279      ok (closed singly connected)

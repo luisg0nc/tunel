@@ -279,6 +279,11 @@ ground takes the free stream as it comes, in or out. The flow is steady and inco
 and Spalding's wall function. The air comes in with 1 % turbulence and an eddy viscosity of 10 times its own. A moving
 ground runs the way the thing travels, at the air's speed along that way.
 
+The outlet's pressure is held at 0 and the inlet's is free, so the free stream's pressure carries the losses of the
+whole box: 0.066 of the dynamic pressure round a 100 mm cube in free air, in v2512. A function object, `freestream`,
+averages `p` over the inlet at each iteration, and the pressure coefficient, the probe's pressure and `air.bin` are
+taken from its last value. Where it wrote none the free stream is taken at 0, and `run.log` says so.
+
 Every field's `boundaryField` begins with `#includeEtc "caseDicts/setConstraintTypes"`, as ESI's tutorials do, so that
 the patches the case never names (the processor patches of a run in parallel) take their type by their group.
 
@@ -318,6 +323,10 @@ Each opening's conditions by what the job gives:
 | inlet by pressure | `pressureInletOutletVelocity` | `totalPressure`, `p0` the pressure over density |
 | outlet by pressure | `pressureInletOutletVelocity` (out as it comes, back in by the normal part) | `fixedValue`, the pressure over density |
 | outlet by flow | `flowRateOutletVelocity`, `volumetricFlowRate` | `zeroGradient` |
+
+The solver is SIMPLEC, the velocity relaxed to 0.9, but where an inlet is by pressure: there the speed at the face
+lowers the pressure, which draws more air, and SIMPLEC ran away on a real duct, so it is plain SIMPLE with the pressure
+relaxed to 0.3 and the velocity to 0.7. It settles more slowly.
 
 `k` and `omega` are `inletOutlet` on every opening; the wall is `noSlip` with the wall functions of outside. The air
 comes in with 5 % turbulence, of the inlets' largest speed: the one given, the flow over the area, or the speed a total

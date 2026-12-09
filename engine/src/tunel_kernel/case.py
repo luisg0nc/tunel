@@ -1,7 +1,7 @@
 """The case: every file the solver's programs read, and the programs to run on it, in order.
 
 Written from the keys the programs read, never from a tutorial's text. Steady incompressible flow with the k-omega SST
-model and wall functions. The pressure is the solver's kinematic one (pressure over density), 0 far away.
+model and wall functions. The pressure is the solver's kinematic one (pressure over density), 0 at the outlet.
 
 The air's box is laid along the way the thing travels: `a` the level part of `ahead` turned round (the way the air goes
 past a thing that travels in still air), `u` up, `s` = `u` x `a`. Its inlet is the face ahead of the items and its
@@ -44,6 +44,10 @@ PITCHED = 1e-6
 CONSTRAINT_TYPES = '"caseDicts/setConstraintTypes"'
 
 PATCH_ALL = '"part_.*"'
+#: The faces of an outside study's box, as patches: all but the ground.
+FAR_FACES = ("inlet", "outlet", "sides", "top", "bottom")
+#: The function object of an outside study that averages the pressure over the inlet: the free stream's.
+FREESTREAM = "freestream"
 
 # A study of flow through a part ---------------------------------------------------------------------------------------
 
@@ -640,6 +644,20 @@ def _functions(job: Job, names: list[str], patches: list[str], centre: np.ndarra
     functions: dict[str, Any] = {"forces_all": forces(PATCH_ALL, True)}
     for i, patch in enumerate(patches):
         functions[f"forces_{i}"] = forces(patch, False)
+    # Only the outlet is held at 0, so the free stream's pressure carries the losses of the whole box: the pressure
+    # coefficient is taken from the mean at the inlet, the face the air comes in by.
+    functions[FREESTREAM] = {
+        "type": "surfaceFieldValue",
+        "libs": "(fieldFunctionObjects)",
+        "regionType": "patch",
+        "name": "inlet",
+        "operation": "areaAverage",
+        "fields": "(p)",
+        "writeFields": False,
+        "writeControl": "timeStep",
+        "writeInterval": 1,
+        "log": False,
+    }
     functions["yPlus"] = {"type": "yPlus", "libs": "(fieldFunctionObjects)", "writeControl": "writeTime"}
     functions["wallShearStress"] = {
         "type": "wallShearStress",
@@ -726,8 +744,14 @@ def _schemes() -> str:
     )
 
 
-def _solution() -> str:
+def _solution(by_pressure: bool = False) -> str:
+    """SIMPLEC, with the velocity relaxed to 0.9. `by_pressure`, for air let in by a total pressure: plain SIMPLE, the
+    pressure relaxed to 0.3 and the velocity to 0.7. There the speed at the face lowers the pressure, which draws more
+    air, and under SIMPLEC a real duct's inflow doubled at each iteration until it overflowed."""
     pressure = {"solver": "GAMG", "smoother": "GaussSeidel", "tolerance": 1e-7, "relTol": 0.01}
+    relaxation: dict[str, Any] = {"equations": {"U": 0.9, '"(k|omega)"': 0.7}}
+    if by_pressure:
+        relaxation = {"fields": {"p": 0.3}, "equations": {"U": 0.7, '"(k|omega)"': 0.7}}
     return dictionary(
         "fvSolution",
         {
@@ -736,9 +760,9 @@ def _solution() -> str:
                 "Phi": pressure,
                 '"(U|k|omega)"': {"solver": "smoothSolver", "smoother": "symGaussSeidel", "tolerance": 1e-8, "relTol": 0.1, "nSweeps": 1},
             },
-            "SIMPLE": {"nNonOrthogonalCorrectors": 0, "consistent": "yes"},
+            "SIMPLE": {"nNonOrthogonalCorrectors": 0, "consistent": "no" if by_pressure else "yes"},
             "potentialFlow": {"nNonOrthogonalCorrectors": 10},
-            "relaxationFactors": {"equations": {"U": 0.9, '"(k|omega)"': 0.7}},
+            "relaxationFactors": relaxation,
         },
     )
 
@@ -1088,7 +1112,7 @@ def _write_through(job: Job, body: surface.Surface, regions: Mapping[str, np.nda
         "system/snappyHexMeshDict": snappy,
         "system/controlDict": _control(functions, cap, False),
         "system/fvSchemes": _schemes(),
-        "system/fvSolution": _solution(),
+        "system/fvSolution": _solution(by_pressure=any(p.kind == "inlet" and p.pressure_pa is not None for p in ports)),
         "system/decomposeParDict": dictionary("decomposeParDict", {"numberOfSubdomains": processes, "method": "scotch"}),
         "constant/transportProperties": dictionary("transportProperties", {"transportModel": "Newtonian", "nu": job.air.viscosity}),
         "constant/turbulenceProperties": dictionary(

@@ -1,0 +1,13 @@
+trapFpe: Floating point exception trapping enabled (FOAM_SIGFPE).
+Time = 1
+
+[1] [stack trace]
+[1] =============
+[1] #1  Foam::sigFpe::sigHandler(int) in /usr/lib/openfoam/openfoam2512/platforms/linux64GccDPInt32Opt/lib/libOpenFOAM.so
+[1] #2  ? in /lib/x86_64-linux-gnu/libc.so.6
+[node:00236] *** Process received signal ***
+[node:00236] Signal: Floating point exception (8)
+[node:00236] Signal code:  (-6)
+--------------------------------------------------------------------------
+mpirun noticed that process rank 1 with PID 0 on node node exited on signal 8 (Floating point exception).
+--------------------------------------------------------------------------

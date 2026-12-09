@@ -245,3 +245,30 @@ def test_the_inlet_s_air_brings_its_turbulence(tmp_path, write_job, solver):
     k = field(work, "k")["air_opening_in"]
     assert k["inletValue"] == f"uniform {1.5 * (case.THROUGH_INTENSITY * 6) ** 2:.10g}"
     assert made.speed == 6
+
+
+def solution(work):
+    return parse((work / "system" / "fvSolution").read_text())
+
+
+def test_an_inlet_by_pressure_is_solved_by_plain_simple_with_the_pressure_relaxed(tmp_path, write_job, solver):
+    """A real duct with a total pressure at its inlet ran away under SIMPLEC (its inflow doubled at each iteration):
+    the speed at the face lowers the pressure there, which draws more air. Plain SIMPLE, the pressure relaxed to 0.3
+    and the velocity to 0.7, settled on the flow the pressure gives."""
+    body = a_body(TEE)
+    openings = tee_openings(body, numbers(pressure=50), numbers(pressure=0), numbers(pressure=0))
+    _, _, work = written(tmp_path, write_job, solver, body=body, openings=openings)
+    told = solution(work)
+    assert told["SIMPLE"]["consistent"] == "no"
+    assert told["relaxationFactors"]["fields"] == {"p": "0.3"}
+    assert told["relaxationFactors"]["equations"]["U"] == "0.7"
+
+
+@pytest.mark.parametrize("inlet", [numbers(speed=6), numbers(flow=0.01)])
+def test_an_inlet_by_speed_or_flow_keeps_simplec(tmp_path, write_job, solver, inlet):
+    body = a_body(TEE)
+    openings = tee_openings(body, inlet, numbers(pressure=0), numbers(pressure=0))
+    _, _, work = written(tmp_path, write_job, solver, body=body, openings=openings)
+    told = solution(work)
+    assert told["SIMPLE"]["consistent"] == "yes" and "fields" not in told["relaxationFactors"]
+    assert told["relaxationFactors"]["equations"]["U"] == "0.9"

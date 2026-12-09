@@ -1,6 +1,15 @@
+from pathlib import Path
+
 import pytest
 
 from tunel_kernel.logs import Progress, diverged, failure
+
+#: What the programs of ESI's v2512 printed in a real run, a host's name and a case's path taken out.
+SAMPLES = Path(__file__).parent / "samples" / "v2512"
+
+
+def sample(name: str) -> list[str]:
+    return (SAMPLES / name).read_text().splitlines()
 
 
 def solving(iteration, ux=0.01, p=0.2, drag=310.0):
@@ -90,9 +99,19 @@ def test_the_layers_table_gives_the_share_with_layers():
 
 
 def test_a_floating_point_exception_is_diverged():
-    lines = ["Time = 88", "#0  Foam::error::printStack(Foam::Ostream&)", "Floating point exception (core dumped)"]
-    code, message = failure(lines, iteration=88)
-    assert code == "diverged" and "iteration 88" in message and "Floating point exception" in message
+    """As v2512 says it: its stack trace names the handler, and under mpirun the launcher says the signal."""
+    for name in ("fpe.log", "fpe.parallel.log"):
+        lines = sample(name)
+        assert any(diverged(line) for line in lines), name
+        code, message = failure(lines, iteration=88)
+        assert code == "diverged" and "iteration 88" in message, name
+
+
+def test_the_banner_every_program_prints_is_no_failure():
+    """Each program says at its start that it traps floating point faults: that is no fault."""
+    lines = sample("banner.log")
+    assert not any(diverged(line) for line in lines)
+    assert failure(lines) is None
 
 
 def test_a_residual_that_is_no_number_is_diverged():
@@ -122,3 +141,23 @@ def test_a_fatal_error_is_a_crash_with_its_next_line():
 
 def test_lines_that_say_nothing_are_no_failure():
     assert failure(["Time = 1", "End"]) is None
+
+
+def test_v2512_s_fatal_error_is_a_crash_with_its_words():
+    code, message = failure(sample("fatal.log"))
+    assert code == "crash" and message == 'The solver stopped: cannot find file "/tmp/case/system/controlDict"'
+
+
+def test_mpi_s_words_for_too_few_slots_are_a_crash():
+    code, message = failure(sample("slots.log"))
+    assert code == "crash" and "There are not enough slots available" in message
+
+
+def test_check_mesh_s_table_says_the_faces_each_patch_kept():
+    progress = Progress(cap=500, direction=(-1, 0, 0))
+    progress.step("mesh", "checkMesh")
+    for name, kept in (("air", {"inlet": 2024, "outlet": 2024, "sides": 6864, "top": 3588, "bottom": 3588, "part_cube": 32854}),
+                       ("inside", {"part_cube": 32776})):
+        for line in sample(f"checkMesh.patches.{name}.log"):
+            progress.feed(line)
+        assert progress.patches == kept, name

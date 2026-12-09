@@ -85,11 +85,14 @@ def _alive(pid: int) -> bool:
 
 
 def end_all() -> None:
-    """Kills every process below the engine, then waits for them to be gone and reaps what is the engine's to reap."""
+    """Kills every process below the engine, then waits for them to be gone and reaps what is the engine's to reap. A
+    dead process is not gone until it is reaped: one whose leader has died while its other threads still go down (as
+    MPI's do) shows as dead but cannot be reaped yet, and left so it would fall to the computer's init."""
     deadline = time.monotonic() + GONE_S
     while time.monotonic() < deadline:
         # Listed before any goes: a process whose parent has gone is no longer found under that parent.
-        below = [pid for pid in _below(os.getpid()) if _alive(pid)]
+        everything = _below(os.getpid())
+        below = [pid for pid in everything if _alive(pid)]
         for pid in below:
             try:
                 os.kill(pid, signal.SIGKILL)
@@ -102,7 +105,7 @@ def end_all() -> None:
                 break
             if pid == 0:
                 break
-        if not below:
+        if not everything:
             return
         time.sleep(0.02)
 
@@ -123,6 +126,8 @@ def program(
     given = dict(env)
     # The engine is run from its source through PYTHONPATH, which is the engine's alone: no program is handed it.
     given.pop("PYTHONPATH", None)
+    # The install's environment has the folder its bashrc was sourced in: each program warns of a `PWD` not its own.
+    given["PWD"] = str(Path(cwd).resolve())
     name = Path(argv[0]).name
     deadline = time.monotonic() + timeout_s
     with open(log, "ab") as out:

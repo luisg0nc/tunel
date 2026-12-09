@@ -208,6 +208,20 @@ def test_one_forces_object_for_each_item_and_one_for_all(tmp_path, write_job, so
     assert set(functions["skin"]["surfaces"]) == {"part_body", "part_wing"}
 
 
+@pytest.mark.parametrize("yaw", [False, True])
+def test_the_free_stream_s_pressure_is_the_inlet_s_mean(tmp_path, write_job, solver, yaw):
+    """Only the outlet is held at 0: the free stream's pressure carries the losses of the whole box (a tenth of the
+    dynamic pressure round a cube in a real run), so the pressure coefficient is taken from the inlet's mean."""
+    wind = {"speed_ms": 27.8, "direction": [-0.984807753, -0.173648178, 0], "ahead": [1, 0, 0]} if yaw else None
+    _, _, work = written(tmp_path, write_job, solver, **({"wind": wind} if wind else {}))
+    functions = parse((work / "system" / "controlDict").read_text())["functions"]
+    assert functions["freestream"] == {
+        "type": "surfaceFieldValue", "libs": "( fieldFunctionObjects )", "regionType": "patch", "name": "inlet",
+        "operation": "areaAverage", "fields": "( p )", "writeFields": "false", "writeControl": "timeStep",
+        "writeInterval": "1", "log": "false",
+    }
+
+
 def test_the_moments_are_about_the_items_middle_on_the_ground(tmp_path, write_job, solver):
     _, made, work = written(tmp_path, write_job, solver, ground={"offset_mm": None, "moving": True})
     assert made.centre == pytest.approx([0.05, 0.05, made.ground_mm / 1000])

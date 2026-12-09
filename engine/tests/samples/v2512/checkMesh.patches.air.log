@@ -1,0 +1,9 @@
+Checking patch topology for multiply connected surfaces...
+                   Patch    Faces   Points  Surface topology
+                   inlet     2024     2164  ok (non-closed singly connected)
+                  outlet     2024     2169  ok (non-closed singly connected)
+                   sides     6864     7354  ok (non-closed singly connected)
+                     top     3588     3880  ok (non-closed singly connected)
+                  bottom     3588     3863  ok (non-closed singly connected)
+               part_cube    32854    33995      ok (closed singly connected)
+                    ".*"    50942    52738      ok (closed singly connected)

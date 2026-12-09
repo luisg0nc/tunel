@@ -182,7 +182,7 @@ def vtk_surface(path: Path) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarra
             where = "cell" if key == "CELL_DATA" else "point"
             count = int(words[at])
             at += 1
-        elif key in ("FIELD", "SCALARS", "VECTORS", "NORMALS") and where is None:
+        elif key in ("SCALARS", "VECTORS", "NORMALS") and where is None:
             raise ValueError(f"{path} has a field before saying whose it is")
         elif key == "FIELD":
             arrays = int(words[at + 1])
@@ -191,8 +191,10 @@ def vtk_surface(path: Path) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarra
                 name, parts, tuples = words[at], int(words[at + 1]), int(words[at + 2])
                 at += 4
                 values = np.array(take(parts * tuples), dtype=float)
-                fields[name] = values.reshape(tuples, parts) if parts > 1 else values
-                whose[name] = where or ""
+                # Before CELL_DATA or POINT_DATA it is of the whole data set: the writer's time, which is not needed.
+                if where is not None:
+                    fields[name] = values.reshape(tuples, parts) if parts > 1 else values
+                    whose[name] = where
         elif key == "SCALARS":
             name = words[at]
             at += 2

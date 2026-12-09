@@ -1,0 +1,4 @@
+Checking patch topology for multiply connected surfaces...
+                   Patch    Faces   Points  Surface topology
+               part_cube    32776    34445      ok (closed singly connected)
+                    ".*"    32776    34445      ok (closed singly connected)

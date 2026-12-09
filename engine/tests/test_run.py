@@ -135,7 +135,53 @@ def test_a_program_is_not_handed_the_engine_s_python_path(tmp_path):
     assert seen == ["[]"]
 
 
+def test_a_program_is_told_the_folder_it_runs_in(tmp_path):
+    """The install's environment has the `PWD` its bashrc was sourced in, and each of its programs warns that `PWD` is
+    not its folder when it is handed that one."""
+    seen: list[str] = []
+    run.program(["printenv", "PWD"], cwd=tmp_path, env={**os.environ, "PWD": "/elsewhere"}, log=tmp_path / "log", timeout_s=30, on_line=seen.append)
+    assert seen == [str(tmp_path)]
+
+
 def test_it_runs_at_nice_10(tmp_path):
     seen: list[str] = []
     run.program(["sh", "-c", "cut -d' ' -f19 /proc/self/stat"], cwd=tmp_path, env=dict(os.environ), log=tmp_path / "log", timeout_s=30, on_line=seen.append)
     assert int(seen[0]) >= run.NICE
+
+
+def test_it_waits_until_no_process_is_left_below_it_not_even_one_dead(monkeypatch):
+    """As a real cancel of `simpleFoam` under mpirun went: killed, every process shows as dead (`Z`), but a dead leader
+    whose other threads are still going down cannot be reaped yet. Returning then left them to the computer's init."""
+    below = {701: "R", 702: "R", 703: "R"}
+    #: What each pass's `waitpid` can take: none at first, one on the second pass, the other two only on the third.
+    ready = [[], [701], [702, 703]]
+    passes = []
+
+    def fake_below(root):
+        return list(below)
+
+    def fake_kill(pid, sig):
+        below[pid] = "Z"
+
+    waiting: list[int] = []
+
+    def fake_waitpid(pid, options):
+        if not below:
+            raise ChildProcessError
+        if not waiting:
+            return 0, 0
+        taken = waiting.pop(0)
+        del below[taken]
+        return taken, 0
+
+    def fake_sleep(seconds):
+        passes.append(seconds)
+        waiting.extend(ready[min(len(passes), len(ready) - 1)])
+
+    monkeypatch.setattr(run, "_below", fake_below)
+    monkeypatch.setattr(run, "_alive", lambda pid: below.get(pid) == "R")
+    monkeypatch.setattr(run.os, "kill", fake_kill)
+    monkeypatch.setattr(run.os, "waitpid", fake_waitpid)
+    monkeypatch.setattr(run.time, "sleep", fake_sleep)
+    run.end_all()
+    assert below == {}

@@ -4,6 +4,7 @@ lines, each opening's flow and pressures, the skin's and the openings' VTK, y+ a
 import json
 import math
 import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -317,3 +318,18 @@ def test_a_body_with_a_hole_fails_before_any_program_runs(tmp_path, write_job, s
         engine.solve(job, out)
     assert error.value.code == "surface_open" and "hole round" in error.value.message
     assert ran.ran == [] and cases_in(job) == []
+
+
+def test_a_mesh_that_kept_faces_of_the_block_is_a_mesh_failure(tmp_path, write_job, solver_dir, monkeypatch, body):
+    """The air is inside the body, so the block's faces keep none: a mesh that kept some kept the air outside it."""
+    table = (Path(__file__).parent / "samples" / "v2512" / "checkMesh.patches.through.log").read_text().splitlines()
+    # The table of a real duct, with the block's faces kept as a point outside the body would keep them.
+    table.insert(2, "                 outside     4600     4800  ok (non-closed singly connected)")
+    body(STRAIGHT)
+    ran = stand_in(monkeypatch, STRAIGHT, patches=table)
+    job, out = a_solve(tmp_path, write_job, solver_dir, a_through_job())
+    with pytest.raises(EngineError) as error:
+        engine.solve(job, out)
+    assert (error.value.code, error.value.at) == ("mesh", "mesh")
+    assert error.value.message == "The mesh kept the air outside the body, not the air inside it."
+    assert "potentialFoam" not in ran.ran and cases_in(job) == []
