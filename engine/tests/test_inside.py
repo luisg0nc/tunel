@@ -42,14 +42,18 @@ def test_the_inside_point_comes_from_the_inlet_named_whichever_is_listed_first()
     assert point[0] < 10 and point[1:] == pytest.approx([20, 20], abs=1e-3)
 
 
-def test_no_point_inside_in_200_steps_is_inside(monkeypatch):
+def test_no_point_inside_in_200_steps_at_each_of_5_sizes_is_inside(monkeypatch):
     body = a_body(STRAIGHT)
     sorted_ = sorted_of(body, ("in", "inlet", plane_face("d/F1", body, 0, -1, 0)), ("out", "outlet", plane_face("d/F2", body, 0, 1, 200)))
     asked = []
     monkeypatch.setattr(inside, "contains", lambda body, point: asked.append(point) or False)
     with pytest.raises(EngineError) as error:
         inside.point(body, sorted_, "in")
-    assert error.value.code == "inside" and "in" in error.value.message and len(asked) == inside.MOST_STEPS
+    assert error.value.code == "inside" and "in" in error.value.message
+    assert len(asked) == inside.MOST_STEPS * (inside.HALVINGS + 1)
+    # A walk of 200 steps, then four again, each of half the step before.
+    sizes = [np.linalg.norm(asked[k * inside.MOST_STEPS + 1] - asked[k * inside.MOST_STEPS]) for k in range(inside.HALVINGS + 1)]
+    assert sizes == pytest.approx([sizes[0] / 2**k for k in range(inside.HALVINGS + 1)])
 
 
 def test_contains_by_rays_both_ways_along_three_axes():
@@ -58,3 +62,33 @@ def test_contains_by_rays_both_ways_along_three_axes():
     assert inside.contains(body, np.array([0.18, -0.06, 0.02]))
     assert not inside.contains(body, np.array([0.1, 0.1, 0.02]))
     assert not inside.contains(body, np.array([-0.01, 0.02, 0.02]))
+
+
+def thin(cells):
+    """A body of 15 mm cubes."""
+    return a_body(cells, size=15.0)
+
+
+def top_over(body, x_mm):
+    """The triangles of the body's top face over x from 0 to `x_mm`."""
+    corners = body.points[body.triangles] * 1000
+    on_top = np.isclose(corners[..., 2], corners[..., 2].max()).all(axis=1)
+    within = (corners[..., 0] <= x_mm + 1e-6).all(axis=1)
+    return np.flatnonzero(on_top & within)
+
+
+def test_a_passage_thinner_than_a_hundredth_of_a_2_m_body_is_found_by_the_inlet_s_size():
+    # A channel 2010 mm long and 15 mm high and wide, in by the top of its first 15 mm: a hundredth of the diagonal
+    # is 20 mm, which steps over the channel; a quarter of the inlet's side is 3.75 mm.
+    body = thin([(i, 0, 0) for i in range(134)])
+    assert np.linalg.norm(body.box[1] - body.box[0]) > 2.0
+    found = np.array(inside.point(body, {"in": top_over(body, 15)}))
+    assert inside.contains(body, found) and 0 < found[2] < 0.015 and found[0] < 0.015
+
+
+def test_a_step_that_misses_is_halved_before_giving_up():
+    # A flat chamber 2010 x 120 x 15 mm, in by 105 x 120 mm of its top: a quarter of the inlet's side is 28 mm, which
+    # still steps over the 15 mm; half of it lands inside.
+    body = thin([(i, j, 0) for i in range(134) for j in range(8)])
+    found = np.array(inside.point(body, {"in": top_over(body, 105)}))
+    assert inside.contains(body, found) and 0 < found[2] < 0.015

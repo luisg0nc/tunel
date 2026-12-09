@@ -16,6 +16,41 @@ from tunel_kernel.job import read
 DENSITY = 1.225
 
 
+def block(work):
+    """The background block as blockMesh will make it: its corners, in its order, and its counts of cells."""
+    text = (work / "system" / "blockMeshDict").read_text()
+    listed = text.split("vertices", 1)[1].split("blocks", 1)[0]
+    corners = np.array([[float(v) for v in found.split()] for found in re.findall(r"\(([^()]+)\)", listed)])
+    counts = re.search(r"hex\s*\([^()]*\)\s*\(([^()]*)\)", text).group(1).split()
+    return corners, [int(n) for n in counts]
+
+
+def held_off_the_block_s_cells(work, point):
+    """The point lies at 0.3 or 0.7 of a cell of the block, as blockMesh divides it, along each of its edges: so 0.2 of a
+    cell or more from a face at every level of refinement."""
+    corners, counts = block(work)
+    for corner, n in zip((1, 3, 4), counts):
+        edge = corners[corner] - corners[0]
+        length = float(np.linalg.norm(edge))
+        share = float((point - corners[0]) @ edge / length) / (length / n)
+        assert min(abs(share % 1 - 0.3), abs(share % 1 - 0.7)) < 1e-6, share
+        for level in range(1, 8):
+            scaled = share * 2**level
+            assert abs(scaled - round(scaled)) > 0.2 - 1e-6
+
+
+def test_the_point_is_held_off_the_block_s_own_cells_where_the_cell_does_not_divide_the_box(tmp_path, write_job, solver, monkeypatch):
+    # A background cell that the box's sides are no whole number of: blockMesh's cells are then smaller than it.
+    monkeypatch.setattr(case, "through_sizes", lambda job, body: case.Sizes(0.00737, 2, 0, 3, 1000))
+    _, made, work = written(tmp_path, write_job, solver)
+    _, counts = block(work)
+    corners, _ = block(work)
+    lengths = [np.linalg.norm(corners[c] - corners[0]) for c in (1, 3, 4)]
+    assert any(abs(length / n - 0.00737) > 1e-6 for length, n in zip(lengths, counts))
+    point = np.array(vector(parse((work / "system" / "snappyHexMeshDict").read_text())["castellatedMeshControls"]["locationInMesh"]))
+    held_off_the_block_s_cells(work, point)
+
+
 def written(tmp_path, write_job, solver, *, body=None, openings=None, **changes):
     body = body or a_body(STRAIGHT)
     raw = a_through_job(**changes)
@@ -148,10 +183,7 @@ def test_the_mesher_keeps_the_air_inside_the_body_with_layers_on_the_wall_alone(
     assert list(snappy["addLayersControls"]["layers"]) == ["air_wall"]
     point = np.array(vector(controls["locationInMesh"]))
     assert inside.contains(body, point)
-    # Off every face of the background's cells.
-    low = np.array([-0.02, -0.004, -0.004])
-    share = (point - low) / made.sizes.cell
-    assert (np.abs(share - np.round(share)) > 0.01).all()
+    held_off_the_block_s_cells(work, point)
 
 
 def test_the_function_objects_measure_each_opening_and_the_skin(tmp_path, write_job, solver):

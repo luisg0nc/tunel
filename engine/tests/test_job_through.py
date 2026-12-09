@@ -120,3 +120,31 @@ def test_no_pressure_anywhere_is_refused_in_words(write_job):
 def test_an_inlet_past_mach_0_3_is_mach(write_job):
     error = refused(write_job, opened(o0={"speed_ms": 120}))
     assert error.code == "mach" and "in" in error.message
+
+
+def test_an_inlet_by_flow_past_mach_0_3_over_its_faces_area_is_mach(write_job):
+    # 1600 mm2: 0.192 m3/s is 120 m/s, and 0.16 m3/s is 100 m/s.
+    error = refused(write_job, opened(o0={"speed_ms": None, "flow_m3s": 0.192}))
+    assert error.code == "mach" and "in" in error.message and "120" in error.message
+    read(write_job(opened(o0={"speed_ms": None, "flow_m3s": 0.16})))
+
+
+def test_the_flow_is_over_the_sum_of_the_inlet_s_faces(write_job):
+    two = [
+        {"ref": "duct/air/F1", "area": 1600, "centre": [0, 20, 20], "normal": [-1, 0, 0]},
+        {"ref": "duct/air/F9", "area": 1600, "centre": [0, 60, 20], "normal": [-1, 0, 0]},
+    ]
+    # 0.32 m3/s over 3200 mm2 is 100 m/s: under the limit, where over the first face alone it would be 200.
+    read(write_job(opened(o0={"speed_ms": None, "flow_m3s": 0.32, "faces": two})))
+
+
+def test_an_inlet_by_pressure_past_mach_0_3_over_the_lowest_outlet_is_mach(write_job):
+    # sqrt(2 x 7000 / 1.225) is 106.9 m/s; with the outlet at 1000 Pa it is sqrt(2 x 6000 / 1.225), 99.0 m/s.
+    error = refused(write_job, opened(o0={"speed_ms": None, "pressure_pa": 7000}))
+    assert error.code == "mach" and "in" in error.message and "106.9" in error.message
+    read(write_job(opened(o0={"speed_ms": None, "pressure_pa": 7000}, o1={"pressure_pa": 1000})))
+
+
+def test_an_inlet_by_pressure_with_outlets_by_flow_alone_is_held_against_0_pa(write_job):
+    error = refused(write_job, opened(o0={"speed_ms": None, "pressure_pa": 7000}, o1={"pressure_pa": None, "flow_m3s": 0.01}))
+    assert error.code == "mach"

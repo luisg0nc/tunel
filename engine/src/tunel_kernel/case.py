@@ -12,7 +12,7 @@ free stream as it comes, in or out.
 import math
 import os
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -369,10 +369,32 @@ def _faces(box_points: np.ndarray) -> dict[str, list[tuple[int, ...]]]:
     return turned
 
 
+def _counts(box: Box, cell: float) -> list[int]:
+    """The block's cells along each of its edges: as many as the cell goes into it, a part counting whole. Its cells are
+    then each edge over its count, no larger than `cell`."""
+    return [max(1, math.ceil(length / cell)) for length in box.lengths]
+
+
+def _in_cell(box: Box, cell: float, point: np.ndarray, keep: Callable[[np.ndarray], bool] = lambda _: True) -> np.ndarray:
+    """The point moved within its cell of the block, as blockMesh divides it, to a share of `SHARES_IN_CELL` along each
+    edge, the nearer where `keep` takes it: halving a cell again and again then never brings it near a face."""
+    kept = np.asarray(point, dtype=float).copy()
+    for axis, length, count in zip((box.a, box.s, box.u), box.lengths, _counts(box, cell)):
+        size = length / count
+        along = float((kept - box.corner) @ axis)
+        floor = math.floor(along / size)
+        for share in sorted(SHARES_IN_CELL, key=lambda share: abs((floor + share) * size - along)):
+            moved = kept + ((floor + share) * size - along) * axis
+            if keep(moved):
+                kept = moved
+                break
+    return kept
+
+
 def _block_mesh(box: Box, cell: float, ground: bool, one_patch: str | None = None) -> str:
     """The background block. With `one_patch`, every face of it is that one patch."""
     corners = np.array([box.point(fa, fs, fu) for fu in (0, 1) for fa, fs in ((0, 0), (1, 0), (1, 1), (0, 1))])
-    cells = [max(1, math.ceil(length / cell)) for length in box.lengths]
+    cells = _counts(box, cell)
     faces = _faces(corners)
     boundary: dict[str, Any] = {}
     if one_patch is not None:
@@ -722,10 +744,9 @@ def _solution() -> str:
 
 
 def _inside(g: Geometry, box: Box, cell: float) -> np.ndarray:
-    """A point in the air the mesher keeps the cells round: ahead of the items, off every face of the background's
-    cells."""
-    fa = (AHEAD * g.length * 0.5 + 0.1234567 * cell) / box.lengths[0]
-    return box.point(fa, 0.5, 0.5) + 0.0987654 * cell * (box.s + box.u)
+    """A point in the air the mesher keeps the cells round: ahead of the items, halfway to the inlet, off every face of
+    the background's cells (it moves less than a cell, in free air)."""
+    return _in_cell(box, cell, box.point(AHEAD * g.length * 0.5 / box.lengths[0], 0.5, 0.5))
 
 
 def write(job: Job, surfaces: surface.Surfaces, solver: Solver, work: Path, regions: Mapping[str, np.ndarray] | None = None) -> Case:
@@ -1012,24 +1033,6 @@ def _through_functions(job: Job, skin: str, wall: str, ports: Sequence[Port], cl
     return functions
 
 
-def _kept_point(body: surface.Surface, point: np.ndarray, low: np.ndarray, cell: float) -> np.ndarray:
-    """The point moved within its background cell to a share that no halving of the cell brings near a face, along
-    each axis, where it stays inside the body."""
-    from . import inside
-
-    kept = np.asarray(point, dtype=float).copy()
-    for axis in range(3):
-        floor = math.floor((kept[axis] - low[axis]) / cell)
-        tries = sorted(SHARES_IN_CELL, key=lambda share: abs(low[axis] + (floor + share) * cell - kept[axis]))
-        for share in tries:
-            moved = kept.copy()
-            moved[axis] = low[axis] + (floor + share) * cell
-            if inside.contains(body, moved):
-                kept = moved
-                break
-    return kept
-
-
 def _write_through(job: Job, body: surface.Surface, regions: Mapping[str, np.ndarray], solver: Solver, work: Path) -> Case:
     from . import inside
 
@@ -1049,7 +1052,7 @@ def _write_through(job: Job, body: surface.Surface, regions: Mapping[str, np.nda
     axes = np.eye(3)
     box = Box(low.copy(), axes[0], axes[1], axes[2], tuple(float(v) for v in high - low))
     first = next(o.name for o in job.openings if o.kind == "inlet")
-    kept = _kept_point(body, np.array(inside.point(body, regions, first)), low, sized.cell)
+    kept = _in_cell(box, sized.cell, np.array(inside.point(body, regions, first)), lambda moved: inside.contains(body, moved))
 
     for folder in ("system", "constant/triSurface", "0.orig"):
         (work / folder).mkdir(parents=True, exist_ok=True)
