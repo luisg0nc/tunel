@@ -13,6 +13,7 @@ import { z } from 'zod'
 import type { TunelCtx } from './context'
 import { EngineFailed } from './engine'
 import { framesOf, buildsOf, dataOf, solvedOf, staleOf } from './solved'
+import { type Stand, standOf } from './frames'
 import { jobOf } from './job'
 import type { Result } from './protocol'
 import { moveWatch, REBUILD_NOTE } from './window'
@@ -136,7 +137,7 @@ async function build(ctx: TunelCtx, item: ItemInfo, context: BuildContext): Prom
     await writeFile(job, `${JSON.stringify(jobOf(flow, frames, steps, threads))}\n`)
     const solved: Result = await ctx.engine.solve(job, out, ({ line, fraction }) => progress(line, fraction), signal)
     stop()
-    return await answerOf(solved, { out, parts: builds, frames, problems })
+    return await answerOf(solved, { out, parts: builds, frames, stand: standOf(flow), problems })
   } catch (e) {
     // The engine's own cancel is the same as ours: it is no problem to tell a person of.
     if (signal.aborted || (e instanceof EngineFailed && e.code === 'cancelled')) return cancelled()
@@ -148,10 +149,11 @@ interface Done {
   out: string
   parts: Record<string, number>
   frames: ReturnType<typeof framesOf>['frames']
+  stand: Stand
   problems: BuildProblem[]
 }
 
-async function answerOf(result: Result, { out, parts, frames, problems }: Done): Promise<BuildAnswer> {
+async function answerOf(result: Result, { out, parts, frames, stand, problems }: Done): Promise<BuildAnswer> {
   const files = { glb: join(out, 'flow.glb'), refs: join(out, 'flow.refs.json') }
   const legend = legendOf(result)
   const hash = createHash('sha256').update(await readFile(files.glb)).update(await readFile(files.refs)).update(JSON.stringify(legend))
@@ -160,7 +162,7 @@ async function answerOf(result: Result, { out, parts, frames, problems }: Done):
     verdict: verdictOf(result),
     problems: [...problems, ...trustOf(result)],
     scene: { ...files, version: hash.digest('hex').slice(0, 16), covers: true, legend },
-    data: dataOf(result, parts, frames)
+    data: dataOf(result, parts, frames, stand)
   }
 }
 

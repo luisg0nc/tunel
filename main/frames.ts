@@ -95,3 +95,54 @@ export function framesDiffer(a: Record<string, Frame>, b: Record<string, Frame>)
     return !other || [...a[id]!.position, ...a[id]!.rotation].some((n, i) => Math.abs(n - [...other.position, ...other.rotation][i]!) > 1e-6)
   })
 }
+
+/**
+ * What of the project a study's solve depended on besides where the items stand to each other: the way the thing travels
+ * and the way the air moves, both in the project's frame, and the height of the ground where it is fixed (null for
+ * free air and for the lowest point of the items). A study keeps it with its frames, so that a later move is judged
+ * by what it does to the flow.
+ */
+export interface Stand {
+  ahead: Vec3
+  air: Vec3
+  ground_at: number | null
+}
+
+export const standOf = ({ wind, ground }: Pick<Flow, 'wind' | 'ground'>): Stand => ({
+  ahead: wind.ahead,
+  air: airDirection(wind),
+  ground_at: ground !== null && ground.at !== 'lowest' ? ground.at : null
+})
+
+/** The plane `p . up = offset` of a ground at a fixed height, in the first item's frame; null where it has none. */
+export const groundOffset = (stand: Stand, first: Frame): number | null => (stand.ground_at === null ? null : stand.ground_at - first.position[2])
+
+/**
+ * What the flow depends on of where the items stand, as numbers: each other item's matrix into the first's, the project's
+ * up, the thing's way and the air's way as the first item sees them, and the height of a fixed ground. A shift of all
+ * the items along the ground changes none of them; turning the first item, or moving another against it, changes some.
+ */
+function standing(frames: Record<string, Frame>, stand: Stand): number[] {
+  const [firstId, ...others] = Object.keys(frames)
+  if (firstId === undefined) return []
+  const first = frames[firstId]!
+  return [
+    ...others.flatMap((id) => intoFirst(first, frames[id]!)),
+    ...upIn(first),
+    ...inFrameOf(first, stand.ahead),
+    ...inFrameOf(first, stand.air),
+    ...(groundOffset(stand, first) === null ? [] : [groundOffset(stand, first)!])
+  ]
+}
+
+/**
+ * Whether the items stand otherwise than they did, as far as the flow is concerned: other items, or an item against
+ * another, or the first against the project's up and the wind, or against a fixed ground. A pure shift of everything
+ * along the ground is none. A micron or a millionth counts for nothing.
+ */
+export function standsApart(then: Record<string, Frame>, now: Record<string, Frame>, stand: Stand): boolean {
+  const ids = Object.keys(then)
+  if (ids.length !== Object.keys(now).length || ids.some((id, i) => Object.keys(now)[i] !== id)) return true
+  const [a, b] = [standing(then, stand), standing(now, stand)]
+  return a.some((n, i) => Math.abs(n - b[i]!) > 1e-6)
+}

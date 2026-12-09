@@ -253,6 +253,20 @@ describe('reads', () => {
       expect(r.requested).toEqual([{ item: 's1', note: 'an item moved' }])
     })
 
+    it('asks for nothing for a shift of every item along the ground, which the flow does not see', async () => {
+      r.frames.body = { position: [900, -400, 0], rotation: [0, 0, 0] }
+      r.frames.wing = { position: [3000, -400, 600], rotation: [0, 0, 0] }
+      await ask()
+      expect(r.requested).toEqual([])
+    })
+
+    it('asks for the build of a quick study whose first item was turned, all alike', async () => {
+      r.frames.body = { position: [0, 0, 0], rotation: [0, 0, 90] }
+      r.frames.wing = { position: [0, 2100, 600], rotation: [0, 0, 90] }
+      await ask()
+      expect(r.requested).toEqual([{ item: 's1', note: 'an item moved' }])
+    })
+
     it('asks for nothing while the items stand where they stood', async () => {
       await ask()
       expect(r.requested).toEqual([])

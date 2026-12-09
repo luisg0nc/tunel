@@ -1,6 +1,7 @@
 // For the tests: a result as the engine answers one, for a study of two items, and where its items stand.
 
 import type { Frame } from '@molda/sdk'
+import type { Stand } from './frames'
 import type { Forces, Result } from './protocol'
 
 const forces = (drag_n: number, lift_n: number, centre_mm: [number, number, number]): Forces => ({
@@ -41,3 +42,6 @@ export const FRAMES: Record<string, Frame> = {
   body: { position: [0, 0, 0], rotation: [0, 0, 0] },
   wing: { position: [2100, 0, 600], rotation: [0, 0, 0] }
 }
+
+/** What the flow of `RESULT` went by besides the frames: the thing goes along +x, over a road at 40 mm under the origin. */
+export const STAND: Stand = { ahead: [1, 0, 0], air: [-1, 0, 0], ground_at: -40 }

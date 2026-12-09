@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BuildRecord, Frame, ItemInfo, ProjectRef, Vec3 } from '@molda/sdk'
 import type { TunelCtx } from './context'
-import { framesDiffer } from './frames'
+import { type Stand, standsApart } from './frames'
 import type { Forces, Result } from './protocol'
 
 /** More records than the app keeps of an item, so that all of them are asked for. */
@@ -22,8 +22,10 @@ export interface Solved {
   result: KeptResult
   /** The build of each item that was solved, by id. */
   parts: Record<string, number>
-  /** Where each item stood when it was solved, by id. */
+  /** Where each item stood when it was solved, by id, the first item's first. */
   frames: Record<string, Frame>
+  /** What else of the project the flow went by: the thing's way, the air's, the ground's height. */
+  stand: Stand
   /** How many items' forces are left out of `result.forces.items`, when the whole did not fit. */
   dropped?: number
 }
@@ -33,6 +35,11 @@ const isVec3 = (value: unknown): value is Vec3 => Array.isArray(value) && value.
 const isFrame = (value: unknown): value is Frame => {
   const frame = value as Partial<Frame> | null | undefined
   return isVec3(frame?.position) && isVec3(frame?.rotation)
+}
+
+const isStand = (value: unknown): value is Stand => {
+  const stand = value as Partial<Stand> | null | undefined
+  return isVec3(stand?.ahead) && isVec3(stand?.air) && (stand?.ground_at === null || isNumber(stand?.ground_at))
 }
 
 function isForces(value: unknown): value is Forces {
@@ -58,16 +65,17 @@ function isResult(value: unknown): value is KeptResult {
 }
 
 /** What the build keeps in its record: the result less its ramp, small enough for the app. */
-export function dataOf(result: Result, parts: Record<string, number>, frames: Record<string, Frame>): Solved {
+export function dataOf(result: Result, parts: Record<string, number>, frames: Record<string, Frame>, stand: Stand): Solved {
   const { ramp: _ramp, ...kept } = result
   const fits = (data: Solved): boolean => Buffer.byteLength(JSON.stringify(data)) <= DATA_BYTES
-  const whole: Solved = { result: kept, parts, frames }
+  const whole: Solved = { result: kept, parts, frames, stand }
   if (fits(whole)) return whole
   const ids = Object.keys(kept.forces.items)
   const slim: Solved = {
     result: { ...kept, forces: { ...kept.forces, items: Object.fromEntries(Object.entries(kept.forces.items).slice(0, KEPT_ITEMS)) } },
     parts,
     frames,
+    stand,
     dropped: Math.max(0, ids.length - KEPT_ITEMS)
   }
   return slim
@@ -75,10 +83,10 @@ export function dataOf(result: Result, parts: Record<string, number>, frames: Re
 
 export function solvedOf(record: BuildRecord | undefined): Solved | null {
   const data = record?.data as Partial<Solved> | undefined
-  const { parts, frames } = data ?? {}
-  if (!data || !isResult(data.result) || !parts || !frames) return null
+  const { parts, frames, stand } = data ?? {}
+  if (!data || !isResult(data.result) || !parts || !frames || !isStand(stand)) return null
   if (!Object.values(parts).every(isNumber) || !Object.values(frames).every(isFrame)) return null
-  return { result: data.result, parts, frames, ...(isNumber(data.dropped) ? { dropped: data.dropped } : {}) }
+  return { result: data.result, parts, frames, stand, ...(isNumber(data.dropped) ? { dropped: data.dropped } : {}) }
 }
 
 /** `result.json` of a build's folder, whole, the colours' ramp included; null when it is not there or is no result. */
@@ -114,10 +122,10 @@ export function framesOf(ctx: TunelCtx, project: ProjectRef, ids: string[]): { f
 }
 
 /**
- * Whether an item of the study has moved since the study was solved, or is no longer placed: the study then stands on
- * a flow that is not the one in the project. A move is no build.
+ * Whether the items stand otherwise than when the study was solved, as far as the flow goes (`standsApart`), or one is no
+ * longer placed: the study then stands on a flow that is not the one in the project. A move is no build.
  */
-export const staleOf = (solved: Solved, now: Record<string, Frame>): boolean => framesDiffer(solved.frames, now)
+export const staleOf = (solved: Solved, now: Record<string, Frame>): boolean => standsApart(solved.frames, now, solved.stand)
 
 /**
  * Why a study's newest good build is not of the project as it is, in words; null while it is. An item that built since

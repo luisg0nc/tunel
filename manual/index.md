@@ -91,7 +91,8 @@ On a computer with 32 cores:
 | `fine` | about 10 million | hours |
 
 A build is stopped after 4 hours. A quick study is built again by itself after a good build of one of its parts and
-after you move one. A normal or fine study is not: it waits, says it is out of date, and you press "Build again" or ask
+after you move or turn one so that the flow changes. Moving the whole thing along the ground changes nothing, and
+neither does lifting it where the ground is the lowest point of the parts. A normal or fine study is not: it waits, says it is out of date, and you press "Build again" or ask
 Claude to build it again.
 
 ## The Result panel

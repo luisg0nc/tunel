@@ -1,6 +1,6 @@
 import type { Frame, Vec3 } from '@molda/sdk'
 import { describe, expect, it } from 'vitest'
-import { airDirection, framesDiffer, inFrameOf, intoFirst, matrixOf, multiply, upIn } from './frames'
+import { airDirection, framesDiffer, groundOffset, inFrameOf, intoFirst, matrixOf, multiply, standOf, type Stand, standsApart, upIn } from './frames'
 
 const close = (got: number[], want: number[], digits = 9): void => {
   expect(got).toHaveLength(want.length)
@@ -102,5 +102,74 @@ describe('framesDiffer', () => {
     expect(framesDiffer(a, { ...a, wing: frame([100, 0, 0], [0, 0, 91]) })).toBe(true)
     expect(framesDiffer(a, { body: a.body })).toBe(true)
     expect(framesDiffer(a, { ...a, extra: frame([0, 0, 0]) })).toBe(true)
+  })
+})
+
+describe('standsApart', () => {
+  const stand: Stand = { ahead: [1, 0, 0], air: [-1, 0, 0], ground_at: null }
+  const a = { body: frame([0, 0, 0]), wing: frame([100, 0, 20], [0, 0, 0]) }
+  /** Every item moved by `by` and turned by `turn` degrees about z, as one thing. */
+  const together = (by: Vec3, turn = 0): Record<string, Frame> => ({
+    body: frame(by, [0, 0, turn]),
+    wing: frame([by[0] + 100 * Math.cos((turn * Math.PI) / 180), by[1] + 100 * Math.sin((turn * Math.PI) / 180), by[2] + 20], [0, 0, turn])
+  })
+
+  it('is false for the same frames, for a change under a micron, and for a shift of all along the ground', () => {
+    expect(standsApart(a, a, stand)).toBe(false)
+    expect(standsApart(a, { ...a, wing: frame([100.0000001, 0, 20]) }, stand)).toBe(false)
+    expect(standsApart(a, together([800, -250, 0]), stand)).toBe(false)
+  })
+
+  it('is false for a shift up or down where the ground is the items own lowest point or there is none, and true over a fixed ground', () => {
+    expect(standsApart(a, together([0, 0, 90]), stand)).toBe(false)
+    expect(standsApart(a, together([0, 0, 90]), { ...stand, ground_at: -40 })).toBe(true)
+    expect(standsApart(a, together([30, 40, 0]), { ...stand, ground_at: -40 })).toBe(false)
+  })
+
+  it('is true when one item moved or turned against the first, or one is gone, new or not placed', () => {
+    expect(standsApart(a, { ...a, wing: frame([100, 0, 21]) }, stand)).toBe(true)
+    expect(standsApart(a, { ...a, wing: frame([100, 0, 20], [0, 0, 5]) }, stand)).toBe(true)
+    expect(standsApart(a, { body: a.body }, stand)).toBe(true)
+    expect(standsApart(a, { ...a, extra: frame([0, 0, 0]) }, stand)).toBe(true)
+  })
+
+  it('is true when the first item is turned against the thing the wind goes by, though all turn alike', () => {
+    expect(standsApart(a, together([0, 0, 0], 90), stand)).toBe(true)
+    // With its own travel turned too, ahead would be turned with it: that is a different study, and builds.
+    expect(standsApart(a, together([0, 0, 0], 90), { ...stand, ahead: [0, 1, 0], air: [0, -1, 0] })).toBe(true)
+  })
+
+  it('is true when the first item is tipped over, since the ground is no longer under it', () => {
+    expect(standsApart(a, { body: frame([0, 0, 0], [30, 0, 0]), wing: a.wing }, stand)).toBe(true)
+  })
+
+  it('is false when only the first stands elsewhere and there is a single item along the ground', () => {
+    expect(standsApart({ body: frame([0, 0, 0]) }, { body: frame([5, 6, 0]) }, stand)).toBe(false)
+  })
+})
+
+describe('standOf', () => {
+  const wind = { speed_ms: 27.8, ahead: [1, 0, 0] as Vec3, yaw_deg: 0, pitch_deg: 0 }
+
+  it('keeps the way the thing goes, the way the air goes and the height of a fixed ground', () => {
+    expect(standOf({ wind, ground: { at: -40, moving: true } })).toEqual({ ahead: [1, 0, 0], air: [-1, 0, 0], ground_at: -40 })
+  })
+
+  it('has no height for the lowest point or for free air', () => {
+    expect(standOf({ wind, ground: { at: 'lowest', moving: true } }).ground_at).toBeNull()
+    expect(standOf({ wind, ground: null }).ground_at).toBeNull()
+  })
+
+  it('has yaw turn the air and not the thing', () => {
+    const yawed = standOf({ wind: { ...wind, yaw_deg: 90 }, ground: null })
+    expect(yawed.ahead).toEqual([1, 0, 0])
+    expect(yawed.air.map((n) => Math.round(n * 1e9) / 1e9 + 0)).toEqual([0, -1, 0])
+  })
+})
+
+describe('groundOffset', () => {
+  it("is the fixed height less the first item's own, and none for another ground", () => {
+    expect(groundOffset({ ahead: [1, 0, 0], air: [-1, 0, 0], ground_at: -40 }, frame([0, 0, 250]))).toBe(-290)
+    expect(groundOffset({ ahead: [1, 0, 0], air: [-1, 0, 0], ground_at: null }, frame([0, 0, 250]))).toBeNull()
   })
 })
