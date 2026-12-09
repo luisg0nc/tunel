@@ -6,6 +6,6 @@ export function inside(at: number[], count: number): boolean
 export function speedAt(at: number[], wind: number): number
 export function cpAt(at: number[]): number
 export function airOf(wind: number, speedMax?: string | number): { n: number[]; box_mm: { min: number[]; max: number[] }; speed_max_ms: number; cp_min: number; cp_max: number }
-export function airBin(wind: number, count: number): Buffer
-export function probeBin(count: number, wind: number, density: number): Buffer
+export function airBin(wind: number, count: number, range?: { min: number; max: number }): Buffer
+export function probeBin(count: number, wind: number, density: number, range?: { min: number; max: number }): Buffer
 export function frictionOf(max?: string | number): { max_pa: number }

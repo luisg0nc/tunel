@@ -14,13 +14,15 @@ import { CASES } from './cases'
 import type { TunelCtx } from './context'
 import { flowDiff } from './diff'
 import { EngineFailed } from './engine'
-import { framesOf, buildsOf, dataOf, solvedOf, staleOf } from './solved'
+import { openingsFor } from './faces'
+import { carried } from './refs'
+import { framesOf, buildsOf, dataOf, dataThrough, placeOf, solvedOf, staleOf, throughOf } from './solved'
 import { type Stand, standOf } from './frames'
-import { GRACE_S, jobOf, runSeconds } from './job'
-import { hasAir, type Result } from './protocol'
+import { GRACE_S, jobOf, runSeconds, throughJobOf } from './job'
+import { hasAir, type Result, type ThroughResult } from './protocol'
 import { moveWatch, REBUILD_NOTE } from './window'
-import { FLOW_FILE, FLOW_MAX_BYTES, type Flow, itemsNamed, readFlow, template } from './study'
-import { meshWords, settledWords, verdictOf } from './words'
+import { FLOW_FILE, FLOW_MAX_BYTES, type Flow, type ThroughFlow, itemsNamed, readFlow, template, throughTemplate } from './study'
+import { backFlowWords, meshWords, settledWords, slowFlowWords, throughSettledWords, throughVerdictOf, verdictOf } from './words'
 
 /** How long torno has to make a part's STEP. */
 export const TORNO_MS = 120_000
@@ -38,6 +40,10 @@ const failed = (code: string, words: string, more: BuildProblem[] = []): BuildAn
 })
 
 const cancelled = (): BuildAnswer => ({ ok: false, verdict: 'The build was cancelled.' })
+
+/** The answer of a build that threw: a cancel is no problem to tell of (the engine's own is ours), the rest is in words. */
+const ended = (e: unknown, signal: AbortSignal, step: string): BuildAnswer =>
+  signal.aborted || (e instanceof EngineFailed && e.code === 'cancelled') ? cancelled() : failed(e instanceof EngineFailed ? e.code : step, said(e))
 
 const said = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
@@ -72,7 +78,7 @@ export async function flowOf(item: ItemInfo): Promise<Flow | null> {
 // ---- The words. ----
 
 /** The result's colours as a legend's stops. */
-const rampOf = (result: Result): Legend['ramp'] => {
+const rampOf = (result: Pick<Result, 'ramp'>): Legend['ramp'] => {
   const last = result.ramp.length - 1
   return result.ramp.map((colour, i) => ({ at: i / last, colour }))
 }
@@ -98,7 +104,7 @@ const there = async (file: string): Promise<boolean> => {
  * The other contents of a solve of slice 2, each only when its file is in `out` and its numbers make a lawful legend.
  * A result of slice 1, or a file the engine did not leave, is no alternate and no fault: the page draws what there is.
  */
-async function alternatesOf(result: Result, out: string): Promise<Alternate[]> {
+async function alternatesOf(result: Pick<Result, 'ramp'> & Partial<Pick<Result, 'friction' | 'air' | 'lines'>>, out: string): Promise<Alternate[]> {
   if (!hasAir(result)) return []
   const ramp = rampOf(result)
   const wanted: Array<{ name: string; label: string; file: string; legend: Legend; ok: boolean }> = [
@@ -143,8 +149,7 @@ async function build(ctx: TunelCtx, item: ItemInfo, context: BuildContext): Prom
       return { ok: false, verdict: first.message, problems }
     }
 
-    // The build of a through study is T15's.
-    if (flow.type === 'through') return failed('study', 'A through study is not built by this version yet.')
+    if (flow.type === 'through') return await throughBuild(ctx, item, context, flow, problems, started)
 
     step = 'part'
     const builds: Record<string, number> = {}
@@ -183,8 +188,100 @@ async function build(ctx: TunelCtx, item: ItemInfo, context: BuildContext): Prom
     return await answerOf(solved, { out, parts: builds, frames, stand: standOf(flow), problems })
   } catch (e) {
     // The engine's own cancel is the same as ours: it is no problem to tell a person of.
-    if (signal.aborted || (e instanceof EngineFailed && e.code === 'cancelled')) return cancelled()
-    return failed(e instanceof EngineFailed ? e.code : step, said(e))
+    return ended(e, signal, step)
+  }
+}
+
+// ---- A build of air through a part. ----
+
+/** The words of an opening's lost face, which the build fails with. */
+const lostWords = (kind: string, name: string, ref: string, part: string, build: number): string =>
+  `The ${kind} "${name}" names ${ref}, which has no like in ${part} #${build}. Name the face again, or set of_build to a build that has it.`
+
+async function throughBuild(ctx: TunelCtx, item: ItemInfo, context: BuildContext, flow: ThroughFlow, problems: BuildProblem[], started: number): Promise<BuildAnswer> {
+  const { project, signal, out, reads, progress } = context
+  let step = 'part'
+  const stop = (): void => signal.throwIfAborted()
+  const waited = (): AbortSignal => AbortSignal.any([signal, AbortSignal.timeout(TORNO_MS)])
+  try {
+    const id = flow.items[0]!
+    const part = ctx.host.items.get(project, id)
+    if (!part || part.toolkit !== 'torno' || part.kind !== 'part') return failed(step, `${id} is not a torno part.`)
+    const read = reads[id]
+    if (!read) return failed(step, `${id} has no good build yet: build it, then build ${item.id} again.`)
+    const bodies = ctx.torno.latest(project, id)?.parts ?? []
+    if (!bodies.includes(flow.body)) return failed('body', `${id} has no body "${flow.body}": its bodies are ${bodies.length === 0 ? 'none' : bodies.join(', ')}.`)
+
+    step = 'openings'
+    stop()
+    progress('Following the faces to the build')
+    const to = { number: read.number, out: read.out }
+    const faces = await carried(ctx, project, flow, item, to, { signal: waited() })
+    if (faces.gone !== null) return failed(step, `${id} #${faces.gone}, which the faces are of, is no longer kept: name the faces again from a newer build and set of_build.`)
+    const lost = [...flow.inlets.map((one) => ({ one, kind: 'inlet' })), ...flow.outlets.map((one) => ({ one, kind: 'outlet' }))].flatMap(({ one, kind }) =>
+      one.faces.filter((ref) => faces.faces[ref] === null).map((ref) => lostWords(kind, one.name, ref, id, read.number))
+    )
+    if (lost.length > 0) return failed(step, lost[0]!, lost.slice(1).map((message) => ({ code: step, severity: 'error' as const, message })))
+
+    step = 'step'
+    stop()
+    progress(`Making the STEP of the ${flow.body} of ${id}`)
+    const file = (await ctx.torno.step(project, id, { build: read.number, parts: [flow.body], signal: waited() })).file
+
+    step = 'openings'
+    stop()
+    const where = await openingsFor(ctx.torno, project, read.number, flow, faces.faces as Record<string, string>, signal)
+    if ('failed' in where) return failed(step, where.failed)
+
+    step = 'engine'
+    stop()
+    const threads = Math.max(1, availableParallelism() - 2)
+    const run_s = runSeconds((Date.now() - started) / 1000)
+    if (run_s < GRACE_S) return failed('timeout', 'The STEP file took so long that there was no time left to solve. Build it again.')
+    const work_dir = await ctx.host.cache.dir(CASES)
+    const job = join(out, 'job.json')
+    await writeFile(job, `${JSON.stringify(throughJobOf(flow, file, where.openings, threads, run_s, work_dir))}\n`)
+    const solved = await ctx.engine.solve<ThroughResult>(job, out, ({ line, fraction }) => progress(line, fraction), signal)
+    stop()
+    if (solved.type !== 'through') throw new Error("The engine answered an outside result to a job of air through a part: it and tunel do not agree on the protocol.")
+    return await throughAnswer(solved, out, { [id]: read.number }, where.openings.map(placeOf), problems)
+  } catch (e) {
+    return ended(e, signal, step)
+  }
+}
+
+const rampOfThrough = (result: ThroughResult): Legend['ramp'] => rampOf(result)
+
+function throughLegend(result: ThroughResult): Legend {
+  const { min_pa, max_pa } = result.pressure
+  // A duct with the same pressure all through still has a legend a window may draw.
+  return { label: 'Pressure', unit: 'Pa', min: min_pa, max: max_pa > min_pa ? max_pa : min_pa + 1, ramp: rampOfThrough(result) }
+}
+
+/** How far to trust a through result, as notes to the build. */
+function throughTrustOf(result: ThroughResult): BuildProblem[] {
+  const settled = throughSettledWords(result)
+  const warn = (code: string, message: string): BuildProblem => ({ code, severity: 'warning', message })
+  return [
+    ...(settled === null ? [] : [warn('settled', settled)]),
+    ...[slowFlowWords(result.reynolds)].flatMap((one) => (one === null ? [] : [warn('slow-flow', one)])),
+    ...backFlowWords(result).map((one) => warn('back-flow', one)),
+    { code: 'trust', severity: 'info', message: meshWords(result) }
+  ]
+}
+
+async function throughAnswer(result: ThroughResult, out: string, parts: Record<string, number>, places: ReturnType<typeof placeOf>[], problems: BuildProblem[]): Promise<BuildAnswer> {
+  const files = { glb: join(out, 'flow.glb'), refs: join(out, 'flow.refs.json') }
+  const legend = throughLegend(result)
+  const hash = createHash('sha256').update(await readFile(files.glb)).update(await readFile(files.refs)).update(JSON.stringify(legend))
+  const alternates = await alternatesOf(result, out)
+  return {
+    ok: true,
+    verdict: throughVerdictOf(result),
+    problems: [...problems, ...throughTrustOf(result)],
+    scene: { ...files, version: hash.digest('hex').slice(0, 16), covers: true, legend },
+    ...(alternates.length === 0 ? {} : { alternates }),
+    data: dataThrough(result, parts, places)
   }
 }
 
@@ -217,7 +314,7 @@ function describeRef(ctx: TunelCtx, ref: Ref, item: ItemInfo, project: ProjectRe
   const rest = ref.startsWith(`${item.id}/`) ? ref.slice(item.id.length + 1) : ''
   if (!ITEM_ID.test(rest)) return null
   const good = buildsOf(ctx, project, item.id).good
-  const solved = solvedOf(good)
+  const solved = solvedOf(good) ?? throughOf(good)
   const built = solved?.parts[rest]
   if (!good || built === undefined) return null
   return { label: rest, line: `Pressure on ${rest} #${built}, as solved in ${item.id} #${good.number}` }
@@ -228,15 +325,20 @@ export function flowKind(ctx: TunelCtx): KindDef {
   return {
     kind: 'flow',
     name: 'Flow study',
-    createInput: { items: z.array(z.string()).min(1).max(MOST_ITEMS).describe('The torno parts to put in the air, the first of which the study stands on') },
+    createInput: {
+      items: z.array(z.string()).min(1).max(MOST_ITEMS).describe('The torno parts to put in the air, the first of which the study stands on; for air through a part, the one part'),
+      type: z.enum(['outside', 'through']).optional().describe('outside (the default): the air round the parts. through: the air through one body of a part, which is the air\'s own shape')
+    },
     create: (_item, { project, input }) => {
       const items = (input.items as string[]).map(String)
       if (new Set(items).size !== items.length) throw new Error('A part is named twice: name each once.')
+      const through = input.type === 'through'
+      if (through && items.length !== 1) throw new Error('A through study is of one part.')
       for (const id of items) {
         const part = ctx.host.items.get(project, id)
         if (!part || part.toolkit !== 'torno' || part.kind !== 'part') throw new Error(`${id} is not a torno part.`)
       }
-      return { [FLOW_FILE]: template(items) }
+      return { [FLOW_FILE]: through ? throughTemplate(items[0]!, ctx.torno.latest(project, items[0]!)?.build ?? null) : template(items) }
     },
     sources: [FLOW_FILE],
     long: true,
@@ -247,6 +349,8 @@ export function flowKind(ctx: TunelCtx): KindDef {
       const { flow } = readFlow(text)
       const items = flow?.items ?? itemsNamed(text)
       if (items.length === 0) return { items: [] }
+      // Air through a part does not care where the part stands: nothing watches a move, and a move asks for no build.
+      if (flow?.type === 'through') return { items, placedWith: items[0], onChange: flow.mesh === 'quick' ? 'build' : 'wait' }
       moved(project, item.id, items)
       // A move of an item is no build. A quick study is built again for one; a slower one says it is out of date.
       if (flow?.mesh === 'quick') askAgainIfMoved(ctx, project, item.id, items)

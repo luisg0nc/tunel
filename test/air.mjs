@@ -32,9 +32,11 @@ export const airOf = (wind, speedMax) => ({
 })
 
 /** `air.bin`: the header of 64 bytes, then a byte of speed and a byte of pressure coefficient for each cell, x fastest. */
-export function airBin(wind, count) {
+export function airBin(wind, count, range) {
   const [nx, ny, nz] = AIR.n
-  const { speed_max_ms, cp_min, cp_max } = airOf(wind)
+  const { speed_max_ms, cp_min: low, cp_max: high } = airOf(wind)
+  // A through study's second channel is pressure in pascals over its own range: the bytes are the same, the header says what they stand for.
+  const [cp_min, cp_max] = range ? [range.min, range.max] : [low, high]
   const head = Buffer.alloc(HEADER)
   head.write('TNLA', 0, 'ascii')
   head.writeUInt32LE(1, 4)
@@ -52,7 +54,7 @@ export function airBin(wind, count) {
           pressure[cell] = 255
         } else {
           speed[cell] = Math.round((254 * Math.min(speedAt(at, wind), speed_max_ms)) / speed_max_ms)
-          pressure[cell] = Math.round((254 * (cpAt(at) - cp_min)) / (cp_max - cp_min))
+          pressure[cell] = Math.round((254 * (cpAt(at) - low)) / (high - low))
         }
       }
   return Buffer.concat([head, speed, pressure])
@@ -62,14 +64,18 @@ export function airBin(wind, count) {
  * `probe.bin`: for each vertex of flow.glb, in the file's order over its nodes, the pressure coefficient, the pressure
  * in pascals (gauge, `cp` times the dynamic pressure) and the wall shear in pascals, as float32.
  */
-export function probeBin(count, wind, density) {
+export function probeBin(count, wind, density, range) {
   const q = 0.5 * density * wind * wind
   const values = []
   for (let i = 0; i < count; i += 1)
     cornersOf(i).forEach((corner) => {
       const unit = [(corner[0] - i * STEP) / CUBE, corner[1] / CUBE, corner[2] / CUBE]
       const cp = cpOf(unit)
-      values.push(cp, cp * q, shearOf(unit))
+      // For a through study the first column is the pressure in pascals again, over its range.
+      if (range) {
+        const p = range.min + ((range.max - range.min) * (cp + 1.2)) / 2.2
+        values.push(p, p, shearOf(unit))
+      } else values.push(cp, cp * q, shearOf(unit))
     })
   return Buffer.from(new Float32Array(values).buffer)
 }

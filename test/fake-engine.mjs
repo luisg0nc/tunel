@@ -25,6 +25,14 @@
 //   FAKE_TUNEL_SPEED_MAX=<m/s>     what `air.speed_max_ms` says (1.5 x the wind by default)
 //   FAKE_TUNEL_NOFILE=<name>   a file of `out` that is left out though the result says it is there (`friction.glb`, ...)
 //   FAKE_TUNEL_SETTLED=settled|nearly|not settled   how a solve says it settled (settled by default)
+//   FAKE_TUNEL_REYNOLDS=<n>    a through result's Reynolds number (the inlet speed over 0.3 m per 1.5e-5, 20000 at 6 m/s, by default)
+//   FAKE_TUNEL_BACK=<name>:<share>   a through result's back_share at that opening
+//
+// A job of type `through` is answered by rules too. Each inlet's flow is its speed times its area, or its flow, or 10 l/s
+// where it gives a pressure; what comes in is shared equally among the outlets that give a pressure, the flow of an outlet
+// that gives one being what it gives. An inlet's static pressure is 60 Pa less its dynamic pressure where it gives a
+// total one; an outlet's is what it gives, or 0. drop_pa = the inlets' flow-weighted total pressure less the outlets'.
+// The result has the same eight files, the skin's colours standing for pressure in pascals.
 
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -58,7 +66,9 @@ const FAILURES = {
   surface_open: (job) => ({ code: 'surface_open', at: 'surface', message: `The surface of ${job.items[0].id} is not closed.` }),
   overlap: (job) => ({ code: 'overlap', at: 'surface', message: `${job.items[0].id} and ${job.items.at(-1).id} overlap.` }),
   no_solver: () => ({ code: 'no_solver', at: 'surface', message: 'No OpenFOAM was found.' }),
-  mach: (job) => ({ code: 'mach', at: 'surface', message: `${job.wind.speed_ms} m/s is over Mach 0.3: tunel does not model compressible flow.` }),
+  openings: () => ({ code: 'openings', at: 'surface', message: 'The inlet "in" names a face that is not on the body.' }),
+  inside: () => ({ code: 'inside', at: 'mesh', message: 'No point inside the air was found.' }),
+  mach: (job) => ({ code: 'mach', at: 'surface', message: `${job.wind?.speed_ms} m/s is over Mach 0.3: tunel does not model compressible flow.` }),
   mesh: () => ({ code: 'mesh', at: 'mesh', message: 'The point the air starts from is inside a part, or a surface is open.' }),
   diverged: () => ({ code: 'diverged', at: 'solve', message: 'The solver diverged: Floating point exception' }),
   timeout: () => ({ code: 'timeout', at: 'solve', message: 'The solve did not finish in 235 minutes.' }),
@@ -113,6 +123,59 @@ function resultOf(job) {
   }
 }
 
+const sum = (list) => list.reduce((total, one) => total + one, 0)
+const round = (n) => Math.round(n * 1e6) / 1e6
+
+/** The through result: the flows, the pressures and the drop by the rules above. */
+function throughResultOf(job) {
+  const rho = job.air.density
+  const area = (opening) => sum(opening.faces.map((face) => face.area))
+  const inlets = job.openings.filter((one) => one.kind === 'inlet')
+  const outlets = job.openings.filter((one) => one.kind === 'outlet')
+  const flowOf = (one) => (one.speed_ms !== null ? one.speed_ms * area(one) * 1e-6 : one.flow_m3s !== null ? one.flow_m3s : 0.01)
+  const into = sum(inlets.map(flowOf))
+  const fixed = outlets.filter((one) => one.flow_m3s !== null)
+  const free = outlets.filter((one) => one.flow_m3s === null)
+  const rest = Math.max(into - sum(fixed.map((one) => one.flow_m3s)), 0)
+  const back = Object.fromEntries((env.FAKE_TUNEL_BACK ?? '').split(',').filter(Boolean).map((one) => one.split(':')).map(([name, share]) => [name, Number(share)]))
+  const made = job.openings.map((one) => {
+    const flow = one.kind === 'inlet' ? flowOf(one) : one.flow_m3s !== null ? one.flow_m3s : rest / free.length
+    const speed = flow / (area(one) * 1e-6)
+    const dynamic = 0.5 * rho * speed * speed
+    const pressure = one.kind === 'inlet' ? (one.pressure_pa !== null ? one.pressure_pa - dynamic : 60 - dynamic) : (one.pressure_pa ?? 0)
+    return { name: one.name, kind: one.kind, area_mm2: round(area(one)), flow_m3s: round(flow), speed_ms: round(speed), pressure_pa: round(pressure), total_pa: round(pressure + dynamic), back_share: back[one.name] ?? 0 }
+  })
+  const weighted = (kind) => {
+    const list = made.filter((one) => one.kind === kind)
+    return sum(list.map((one) => one.total_pa * one.flow_m3s)) / sum(list.map((one) => one.flow_m3s))
+  }
+  const outFlow = sum(made.filter((one) => one.kind === 'outlet').map((one) => one.flow_m3s))
+  const top = Math.max(...made.map((one) => one.total_pa))
+  const fastest = Math.max(...made.map((one) => one.speed_ms))
+  const settled = env.FAKE_TUNEL_SETTLED ?? 'settled'
+  return {
+    protocol: 1,
+    type: 'through',
+    settled,
+    residuals: { p: 8e-5, U: 3e-5, k: 2e-5, omega: 1e-5 },
+    drop_moved: MOVED[settled] ?? MOVED['not settled'],
+    iterations: 412,
+    mesh: { name: job.mesh, cells: CELLS[job.mesh], ...(env.FAKE_TUNEL_NULLS ? { layers_share: null, yplus: null } : { layers_share: 0.74, yplus: { min: 3, mean: 31, max: 120 } }) },
+    air: { ...airOf(fastest, env.FAKE_TUNEL_SPEED_MAX), cp_min: -12, cp_max: round(top), p_unit: 'Pa' },
+    lines: { count: LINES.count, points: lineVertices(LINES) },
+    friction: frictionOf(env.FAKE_TUNEL_FRICTION_MAX),
+    openings: made,
+    drop_pa: round(weighted('inlet') - weighted('outlet')),
+    split: Object.fromEntries(made.filter((one) => one.kind === 'outlet').map((one) => [one.name, round(one.flow_m3s / outFlow)])),
+    pressure: { min_pa: -12, max_pa: round(top) },
+    speed_max_ms: round(fastest * 1.9),
+    reynolds: env.FAKE_TUNEL_REYNOLDS ? Number(env.FAKE_TUNEL_REYNOLDS) : Math.round((fastest * 0.3) / job.air.viscosity),
+    ramp: RAMP,
+    seconds: { surface: 1, mesh: 1, solve: 1 },
+    versions: { solver: SOLVER.version, gmsh: GMSH }
+  }
+}
+
 async function solve(job, out) {
   const stage = (name, line, fraction) => send({ event: 'stage', stage: name, line, fraction })
   const asked = env.FAKE_TUNEL_FAIL
@@ -121,9 +184,10 @@ async function solve(job, out) {
     process.exitCode = 1
   }
   // The job is held to the protocol: a thing's way that is no unit vector is the engine's `job` refusal.
+  const through = job.type === 'through'
   const ahead = job.wind?.ahead
-  if (!Array.isArray(ahead) || ahead.length !== 3 || Math.abs(Math.hypot(...ahead) - 1) > 1e-6) {
-    send({ ok: false, code: 'job', at: 'job', message: 'wind.ahead must be a unit vector.' })
+  if (through ? !Array.isArray(job.openings) || job.openings.length < 2 || job.items?.length !== 1 : !Array.isArray(ahead) || ahead.length !== 3 || Math.abs(Math.hypot(...ahead) - 1) > 1e-6) {
+    send({ ok: false, code: 'job', at: 'job', message: through ? 'A through job has one item and its openings.' : 'wind.ahead must be a unit vector.' })
     process.exitCode = 1
     return
   }
@@ -142,8 +206,8 @@ async function solve(job, out) {
   stage('mesh', 'Meshing', 0.3)
   if (asked === 'mesh') return fail()
   stage('start', 'Starting from potential flow', 0.35)
-  const result = resultOf(job)
-  stage('solve', `Solving: iteration 120 of 500, drag ${Math.round(result.forces.total.drag_n)} N`, 0.6)
+  const result = through ? throughResultOf(job) : resultOf(job)
+  stage('solve', `Solving: iteration 120 of 500, ${through ? `pressure drop ${Math.round(result.drop_pa)} Pa` : `drag ${Math.round(result.forces.total.drag_n)} N`}`, 0.6)
   if (env.FAKE_TUNEL_DELAY_MS) await sleep(Number(env.FAKE_TUNEL_DELAY_MS))
   if (env.FAKE_TUNEL_HANG === 'solve') await new Promise(() => setInterval(() => {}, 60_000))
   if (asked) return fail()
@@ -155,8 +219,8 @@ async function solve(job, out) {
     const files = {
       'friction.glb': () => skin(ids, { by: 'shear' }),
       'lines.glb': () => lines(ids, { ...LINES, speedMax: result.air.speed_max_ms }),
-      'probe.bin': () => probeBin(ids.length, job.wind.speed_ms, job.air.density),
-      'air.bin': () => airBin(job.wind.speed_ms, ids.length)
+      'probe.bin': () => (through ? probeBin(ids.length, 1, job.air.density, result.pressure && { min: result.pressure.min_pa, max: result.pressure.max_pa }) : probeBin(ids.length, job.wind.speed_ms, job.air.density)),
+      'air.bin': () => (through ? airBin(result.speed_max_ms / 1.5, ids.length, { min: result.air.cp_min, max: result.air.cp_max }) : airBin(job.wind.speed_ms, ids.length))
     }
     for (const [name, make] of Object.entries(files)) if (env.FAKE_TUNEL_NOFILE !== name) writeFileSync(join(out, name), make())
   }

@@ -403,3 +403,23 @@ export function template(items: string[]): string {
   }
   return `${JSON.stringify(file, null, 2)}\n`
 }
+
+/**
+ * A flow.json for a new through study of one part: the air's body is `air`, its faces numbered from 1 for the person or
+ * Claude to put right by naming the real ones, and the build the faces are of is the part's newest, where there is one.
+ */
+export function throughTemplate(item: string, ofBuild: number | null): string {
+  const file = {
+    format: 1,
+    type: 'through',
+    items: [item],
+    body: 'air',
+    ...(ofBuild === null ? {} : { of_build: ofBuild }),
+    inlets: [{ name: 'in', faces: [`${item}/air/F1`], speed_ms: 5 }],
+    outlets: [{ name: 'out', faces: [`${item}/air/F2`], pressure_pa: 0 }],
+    air: { ...AIR },
+    mesh: 'quick',
+    note: ''
+  }
+  return `${JSON.stringify(file, null, 2)}\n`
+}
