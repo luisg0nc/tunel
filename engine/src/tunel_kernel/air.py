@@ -139,8 +139,8 @@ def _round(value: float) -> float:
 def write(
     grid: Grid, U: np.ndarray, p: np.ndarray, has_air: np.ndarray, job: Job, path: Path, speed_ms: float | None = None
 ) -> dict[str, Any]:
-    """Writes `air.bin` and answers the result's `air`. `p` is the solver's (over density, 0 far away). Outside, the
-    second plane is the pressure coefficient; of a through study it is the pressure in Pa, in the same places of the
+    """Writes `air.bin` and answers the result's `air`. `p` is the solver's (over density), less the free stream's
+    outside. Outside, the second plane is the pressure coefficient; of a through study it is the pressure in Pa, in the same places of the
     header, and the answer says `"p_unit": "Pa"`. `speed_ms` is the speed a range stands on where there is no air (the
     wind's, by default)."""
     through = job.through

@@ -1,7 +1,7 @@
 """The case: every file the solver's programs read, and the programs to run on it, in order.
 
 Written from the keys the programs read, never from a tutorial's text. Steady incompressible flow with the k-omega SST
-model and wall functions. The pressure is the solver's kinematic one (pressure over density), 0 far away.
+model and wall functions. The pressure is the solver's kinematic one (pressure over density), 0 at the outlet.
 
 The air's box is laid along the way the thing travels: `a` the level part of `ahead` turned round (the way the air goes
 past a thing that travels in still air), `u` up, `s` = `u` x `a`. Its inlet is the face ahead of the items and its
@@ -44,6 +44,8 @@ PITCHED = 1e-6
 CONSTRAINT_TYPES = '"caseDicts/setConstraintTypes"'
 
 PATCH_ALL = '"part_.*"'
+#: The function object of an outside study that averages the pressure over the inlet: the free stream's.
+FREESTREAM = "freestream"
 
 # A study of flow through a part ---------------------------------------------------------------------------------------
 
@@ -640,6 +642,20 @@ def _functions(job: Job, names: list[str], patches: list[str], centre: np.ndarra
     functions: dict[str, Any] = {"forces_all": forces(PATCH_ALL, True)}
     for i, patch in enumerate(patches):
         functions[f"forces_{i}"] = forces(patch, False)
+    # Only the outlet is held at 0, so the free stream's pressure carries the losses of the whole box: the pressure
+    # coefficient is taken from the mean at the inlet, the face the air comes in by.
+    functions[FREESTREAM] = {
+        "type": "surfaceFieldValue",
+        "libs": "(fieldFunctionObjects)",
+        "regionType": "patch",
+        "name": "inlet",
+        "operation": "areaAverage",
+        "fields": "(p)",
+        "writeFields": False,
+        "writeControl": "timeStep",
+        "writeInterval": 1,
+        "log": False,
+    }
     functions["yPlus"] = {"type": "yPlus", "libs": "(fieldFunctionObjects)", "writeControl": "writeTime"}
     functions["wallShearStress"] = {
         "type": "wallShearStress",

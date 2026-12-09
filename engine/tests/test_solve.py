@@ -29,8 +29,10 @@ DRAG = 0.5 * 1.225 * 27.8**2 * 0.01 * 1.05
 class StandIn:
     """The programs of a run. `diverge_at` makes the solver's residuals run away there."""
 
-    def __init__(self, diverge_at=None, fail=None, layers=True, yplus=True, cloud=True):
+    def __init__(self, diverge_at=None, fail=None, layers=True, yplus=True, cloud=True, p_inf=0.0):
         self.diverge_at = diverge_at
+        #: The free stream's pressure (over density), which the whole box carries: only the outlet is held at 0.
+        self.p_inf = p_inf
         self.fail = fail
         #: Whether the mesher prints its table of layers, whether the solver writes y+, and the sampled air.
         self.layers = layers
@@ -99,7 +101,13 @@ class StandIn:
                 "# y+ ()\n# Time\tpatch\tmin\tmax\taverage\n" + "".join(f"{last}\t{s}\t4\t190\t48\n" for s in functions["skin"]["surfaces"])
             )
         if self.cloud:
-            self.write_cloud(case / "postProcessing" / "air" / str(last), points, len(functions["skin"]["surfaces"]))
+            self.write_cloud(case / "postProcessing" / "air" / str(last), points, len(functions["skin"]["surfaces"]), self.p_inf)
+        if "freestream" in functions:
+            folder = case / "postProcessing" / "freestream" / "0"
+            folder.mkdir(parents=True)
+            (folder / "surfaceFieldValue.dat").write_text(
+                "# Region type : patch inlet\n# Faces  : 400\n# Area   : 1.0\n# Time\tareaAverage(p)\n" + "".join(f"{i}\t{self.p_inf * (1 + 0.5 / i):g}\n" for i, _ in rows[:-1]) + f"{last}\t{self.p_inf:g}\n"
+            )
         skin = case / "postProcessing" / "skin" / str(last)
         skin.mkdir(parents=True)
         for i, name in enumerate(functions["skin"]["surfaces"]):
@@ -108,7 +116,7 @@ class StandIn:
             centres = made.points[faces].mean(axis=1)
             # The face the air meets (x = 0.1 m and beyond, the air coming from +x) stops it: Cp 1. The rest is in suction.
             cp = np.where(np.isclose(centres[:, 0] - 0.3 * i, 0.1), 1.0, -0.6)
-            p = cp * 0.5 * 27.8**2
+            p = cp * 0.5 * 27.8**2 + self.p_inf
             text = ["# vtk DataFile Version 2.0", "skin", "ASCII", "DATASET POLYDATA", f"POINTS {len(made.points)} float"]
             text += [" ".join(f"{v:g}" for v in point) for point in made.points]
             text += [f"POLYGONS {len(faces)} {4 * len(faces)}"] + [f"3 {a} {b} {c}" for a, b, c in faces]
@@ -118,7 +126,7 @@ class StandIn:
 
 
     @staticmethod
-    def write_cloud(folder, points, items):
+    def write_cloud(folder, points, items, p_inf=0.0):
         """The air at the cloud's points, as the raw writer leaves it unbuffered: no point inside a cube, which is in no
         cell of the mesh. The air slows ahead of the cubes and its pressure rises there."""
         inside = np.zeros(len(points), dtype=bool)
@@ -128,7 +136,7 @@ class StandIn:
         kept = points[~inside]
         near = np.exp(-(((kept[:, 0] - 0.15) / 0.2) ** 2))
         U = np.column_stack([-27.8 * (1 - 0.5 * near), 3 * near * np.sign(kept[:, 1] - 0.05), np.zeros(len(kept))])
-        p = 0.5 * 27.8**2 * (0.6 * near - 0.1)
+        p = 0.5 * 27.8**2 * (0.6 * near - 0.1) + p_inf
         folder.mkdir(parents=True)
         rows = lambda values: "".join(f"{x:.8g} {y:.8g} {z:.8g} {' '.join(f'{v:.8g}' for v in np.atleast_1d(w))}\n" for (x, y, z), w in zip(kept, values))
         (folder / "p_cloud.raw").write_text(f"# p  \n# POINT_DATA {len(kept)}\n# x y z  p\n" + rows(p))
@@ -401,3 +409,20 @@ def test_out_at_the_largest_grid_stays_under_12_mb(tmp_path, write_job, solver_d
     assert max(n) <= 160 and (n[0] == 160 or 80 in n[1:]) and math.prod(n) > 400_000
     total = sum(p.stat().st_size for p in out.iterdir())
     assert total < 12 * 2**20
+
+
+def test_the_pressure_coefficient_is_taken_from_the_free_stream_s_pressure(tmp_path, write_job, solver_dir, stand_in, cubes):
+    """The box's losses raise the pressure of the whole free stream over the outlet's 0: it is taken off everything
+    drawn of the pressure, and the forces, which a pressure the same all round does not move, stay."""
+    said = {}
+    for name, p_inf in (("still", 0.0), ("raised", 0.1 * 0.5 * 27.8**2)):
+        stand_in(p_inf=p_inf)
+        (tmp_path / name).mkdir()
+        job, out = a_solve(tmp_path / name, write_job, solver_dir)
+        said[name] = (engine.solve(job, out), (out / "probe.bin").read_bytes(), (out / "air.bin").read_bytes())
+    (still, still_probe, still_air), (raised, raised_probe, raised_air) = said["still"], said["raised"]
+    assert raised["pressure"] == still["pressure"] == {"cp_min": pytest.approx(-0.6), "cp_max": pytest.approx(1)}
+    assert raised["air"] == still["air"]
+    assert raised["forces"] == still["forces"]
+    assert np.allclose(np.frombuffer(raised_probe, "<f4"), np.frombuffer(still_probe, "<f4"), atol=1e-4)
+    assert raised_air == still_air
