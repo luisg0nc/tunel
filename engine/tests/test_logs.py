@@ -141,3 +141,13 @@ def test_a_fatal_error_is_a_crash_with_its_next_line():
 
 def test_lines_that_say_nothing_are_no_failure():
     assert failure(["Time = 1", "End"]) is None
+
+
+def test_v2512_s_fatal_error_is_a_crash_with_its_words():
+    code, message = failure(sample("fatal.log"))
+    assert code == "crash" and message == 'The solver stopped: cannot find file "/tmp/case/system/controlDict"'
+
+
+def test_mpi_s_words_for_too_few_slots_are_a_crash():
+    code, message = failure(sample("slots.log"))
+    assert code == "crash" and "There are not enough slots available" in message
