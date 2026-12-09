@@ -29,6 +29,7 @@ def test_the_job_fixture_reads():
     assert job.items[1].matrix[0, 3] == 1800 and job.items[1].matrix[2, 3] == 350
     assert job.wind.direction == (-1, 0, 0) and job.wind.ahead == (1, 0, 0)
     assert job.ground is not None and job.ground.offset_mm is None and job.ground.moving
+    assert job.work_dir == Path("/work/cache/tunel/solves")
 
 
 def test_the_job_fixture_is_the_readme_s_example():
@@ -42,7 +43,7 @@ def made(tmp_path, monkeypatch, solver_dir, name, **options):
     monkeypatch.setattr(run, "program", StandIn(**options.pop("stand_in", {})))
     monkeypatch.setattr(surface, "gmsh_version", lambda: "4.15.2")
     raw = json.loads((FIXTURES / "job.outside.json").read_text())
-    raw.update(options, solver_dir=solver_dir)
+    raw.update(options, solver_dir=solver_dir, work_dir=str(tmp_path / "work"))
     (tmp_path / "job.json").write_text(json.dumps(raw))
     out = tmp_path / "out"
     out.mkdir()

@@ -33,6 +33,13 @@ def _entries(tokens: list[str], at: int, top: bool = False) -> tuple[dict, int]:
         if key in "{}();[]":
             raise Bad(f"an entry starts with {key!r}")
         at += 1
+        if key.startswith("#"):
+            # A directive, such as `#includeEtc "file"`: one word, and no `;`.
+            if at >= len(tokens) or tokens[at] in "{}();[]":
+                raise Bad(f"{key} names nothing")
+            entries[key] = tokens[at]
+            at += 1
+            continue
         if at < len(tokens) and tokens[at] == "{":
             inner, at = _entries(tokens, at + 1)
             if at >= len(tokens) or tokens[at] != "}":

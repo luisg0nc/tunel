@@ -81,6 +81,8 @@ class Job:
     run_s: float
     #: None: the engine looks for the install itself.
     solver_dir: str | None
+    #: The folder the case is made in, under the toolkit's cache: an absolute path.
+    work_dir: Path
 
 
 def _bad(message: str) -> EngineError:
@@ -219,6 +221,9 @@ def read(path: Path) -> Job:
     air = job.object("air")
     reference = job.object("reference")
     solver_dir = job.text("solver_dir", nullable=True)
+    work_dir = job.text("work_dir")
+    if not Path(work_dir).is_absolute():
+        raise _bad(f"job.json: work_dir is {work_dir!r}, which is no absolute folder")
     read_job = Job(
         type="outside",
         items=items,
@@ -231,6 +236,7 @@ def read(path: Path) -> Job:
         threads=job.whole("threads", at_least=1),
         run_s=job.number("run_s", above=0),
         solver_dir=solver_dir,
+        work_dir=Path(work_dir),
     )
     if wind.speed_ms > MACH_LIMIT_MS:
         raise EngineError(

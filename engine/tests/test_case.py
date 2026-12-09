@@ -286,3 +286,49 @@ def test_the_case_of_a_cube_passes_check_mesh(tmp_path, write_job):
         done = subprocess.run(step.argv, cwd=made.folder, env=dict(solver.env), capture_output=True, text=True, timeout=1800)
         assert done.returncode == 0, done.stdout[-2000:]
     assert "Mesh OK" in done.stdout
+
+
+FIELD_FILES = ("U", "p", "k", "omega", "nut")
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("ground", [None, {"offset_mm": None, "moving": True}])
+def test_every_field_takes_esi_s_constraint_types_first(tmp_path, write_job, solver, threads, ground, monkeypatch):
+    """In parallel the mesher makes processor patches, which no field names: ESI's `setConstraintTypes` gives each its
+    type by its group, as ESI's own tutorials do."""
+    monkeypatch.setattr(case, "physical_cores", lambda: threads)
+    _, _, work = written(tmp_path, write_job, solver, threads=threads, ground=ground)
+    for name in FIELD_FILES:
+        boundary = parse((work / "0.orig" / name).read_text())["boundaryField"]
+        assert list(boundary.items())[0] == ("#includeEtc", '"caseDicts/setConstraintTypes"'), name
+
+
+@pytest.mark.parametrize("ground", [None, {"offset_mm": None, "moving": False}])
+def test_every_patch_the_case_makes_has_an_entry_in_every_field(tmp_path, write_job, solver, ground):
+    _, made, work = written(tmp_path, write_job, solver, surfaces=(a_surface("body"), a_surface("wing", at=(300, 0, 0))), ground=ground)
+    _, patches = block(work)
+    for name in FIELD_FILES:
+        boundary = parse((work / "0.orig" / name).read_text())["boundaryField"]
+        for patch in patches:
+            assert patch in boundary, (name, patch)
+        # The items' patches, however the mesher names them.
+        assert '"part_.*"' in boundary
+        assert all(re.fullmatch("part_.*", f"{n}_{n}") for n in made.names)
+
+
+def finest_mm(made):
+    return made.sizes.cell / 2**made.sizes.surface_level * 1000
+
+
+@pytest.mark.parametrize("share", [0.0, 0.5, 0.999])
+def test_a_ground_given_within_one_cell_of_the_lowest_point_is_put_one_cell_under_it(tmp_path, write_job, solver, share):
+    first = written(tmp_path / "a", write_job, solver, ground={"offset_mm": None, "moving": True})[1]
+    cell = finest_mm(first)
+    _, made, _ = written(tmp_path / "b", write_job, solver, ground={"offset_mm": -share * cell, "moving": True})
+    # One of its own finest cells under the cube, which may differ a little from the first's: the box is another.
+    assert made.ground_mm == pytest.approx(-finest_mm(made), rel=0.01) and made.ground_mm == pytest.approx(-cell, rel=0.01)
+
+
+def test_a_ground_given_further_down_stays_where_it_was_given(tmp_path, write_job, solver):
+    _, made, _ = written(tmp_path, write_job, solver, ground={"offset_mm": -40.0, "moving": False})
+    assert made.ground_mm == pytest.approx(-40.0)

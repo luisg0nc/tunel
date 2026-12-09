@@ -40,6 +40,8 @@ AHEAD, BEHIND, SIDE, ABOVE, BELOW = 2.0, 5.5, 2.0, 1.7, 2.0
 WAKE, WAKE_MARGIN = 2.0, 0.1
 #: Over this the air runs up or down out of the ground's plane, and the box's faces take it as it comes.
 PITCHED = 1e-6
+#: The file of ESI's install that gives each constraint patch group (processor, cyclic, empty, symmetry...) its type.
+CONSTRAINT_TYPES = '"caseDicts/setConstraintTypes"'
 
 PATCH_ALL = '"part_.*"'
 
@@ -139,7 +141,9 @@ def _entries(entries: Mapping[str, Any], depth: int) -> list[str]:
     pad = "    " * depth
     lines: list[str] = []
     for key, value in entries.items():
-        if isinstance(value, Mapping):
+        if key.startswith("#"):  # A directive, such as `#includeEtc "file"`: no `;`.
+            lines.append(f"{pad}{key} {value}")
+        elif isinstance(value, Mapping):
             lines += [f"{pad}{key}", f"{pad}{{", *_entries(value, depth + 1), f"{pad}}}"]
         elif isinstance(value, list) and value and all(isinstance(v, Mapping) for v in value):
             lines += [f"{pad}{key}", f"{pad}("]
@@ -188,7 +192,9 @@ def geometry(job: Job, surfaces: surface.Surfaces, ground_gap: float = 0.0) -> G
     ground = None
     if job.ground is not None:
         lowest = low[2] - ground_gap
-        ground = lowest if job.ground.offset_mm is None else min(job.ground.offset_mm / 1000, lowest + ground_gap)
+        # A ground given within a gap of the lowest point would lie on the skin: it goes a gap under it, as one at the
+        # lowest point does.
+        ground = lowest if job.ground.offset_mm is None else min(job.ground.offset_mm / 1000, lowest)
     area = 0.0
     for x in surfaces:
         p, q, r = (x.points[x.triangles[:, i]] for i in range(3))
@@ -456,7 +462,9 @@ def _boundary(job: Job, g: Geometry, velocity: np.ndarray, k: float, omega: floa
     pitched = math.hypot(g.air[1], g.air[2]) > PITCHED
     far = ["inlet", "outlet", "sides", "top"] + ([] if g.ground is not None else ["bottom"])
     free = {"U": _uniform(velocity), "k": _uniform(k), "omega": _uniform(omega)}
-    conditions: dict[str, Any] = {}
+    # First, so that what follows wins: the constraint patches the case never names, the processor patches of a run in
+    # parallel among them, take their type by their group, as in ESI's own tutorials.
+    conditions: dict[str, Any] = {"#includeEtc": CONSTRAINT_TYPES}
     for patch in far:
         if field_name == "nut":
             conditions[patch] = {"type": "calculated", "value": _uniform(0.0)}
