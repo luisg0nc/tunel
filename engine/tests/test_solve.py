@@ -311,7 +311,11 @@ def test_a_100_mm_cube_in_free_air_settles_near_its_drag(tmp_path, write_job):
     """By the real programs: slow, and run only where an install is found."""
     (tmp_path / "make.geo").write_text('SetFactory("OpenCASCADE");\nBox(1) = {0, 0, 0, 100, 100, 100};\nSave "cube.step";\n')
     subprocess.run(surface.gmsh_command("make.geo", "-0", "-nopopup"), cwd=tmp_path, check=True, capture_output=True, timeout=60)
-    job = read(write_job(a_job(items=[{"id": "cube", "step": str(tmp_path / "cube.step"), "matrix": IDENTITY}], threads=os.cpu_count() or 1)))
+    job = read(write_job(a_job(
+        items=[{"id": "cube", "step": str(tmp_path / "cube.step"), "matrix": IDENTITY}],
+        threads=min(16, os.cpu_count() or 1),
+        work_dir=str(tmp_path / "work"),
+    )))
     out = tmp_path / "out"
     out.mkdir()
     result = engine.solve(job, out)
