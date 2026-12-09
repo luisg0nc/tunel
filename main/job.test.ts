@@ -24,8 +24,16 @@ describe('jobOf', () => {
 
   it('has the air go the other way from ahead, and up as the first item sees it', () => {
     const job = jobOf(flow(), frames, steps, 6)
-    expect(job.wind).toEqual({ speed_ms: 27.8, direction: [-1, 0, 0] })
+    expect(job.wind).toEqual({ speed_ms: 27.8, direction: [-1, 0, 0], ahead: [1, 0, 0] })
     expect(job.up).toEqual([0, 0, 1])
+  })
+
+  it('gives the way the thing travels as the study has it, whatever yaw and pitch do to the air', () => {
+    const made = flow()
+    const yawed = jobOf({ ...made, wind: { ...made.wind, yaw_deg: 30, pitch_deg: 10 } }, frames, steps, 6).wind
+    expect(yawed.ahead).toEqual([1, 0, 0])
+    expect(yawed.direction).not.toEqual([-1, 0, 0])
+    expect(Math.hypot(...yawed.ahead)).toBeCloseTo(1, 12)
   })
 
   it('has yaw turn the air: ahead x with yaw 90 is air along -y', () => {
@@ -41,6 +49,8 @@ describe('jobOf', () => {
     // The project's -x is the first item's +y... Rz(90) turns the item's x onto the project's y, so a project's -x is the item's +y.
     expect(job.wind.direction.map((n) => Math.round(n * 1e9) / 1e9 + 0)).toEqual([0, 1, 0])
     expect(job.up.map((n) => Math.round(n * 1e9) / 1e9 + 0)).toEqual([0, 0, 1])
+    // The thing's way, along the project's +x, is the first item's -y.
+    expect(job.wind.ahead.map((n) => Math.round(n * 1e9) / 1e9 + 0)).toEqual([0, -1, 0])
     expect(job.items[1]!.matrix.map((n) => Math.round(n * 1e9) / 1e9 + 0)).toEqual([0, 1, 0, 0, -1, 0, 0, -100, 0, 0, 1, 0, 0, 0, 0, 1])
   })
 

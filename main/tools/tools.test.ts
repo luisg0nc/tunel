@@ -99,6 +99,14 @@ describe('result', () => {
     expect(text).toContain('Not modelled: rotating wheels')
   })
 
+  it('says a mesh with no wall layers had none, and gives the y+ of one that has', async () => {
+    await r.build()
+    expect((await r.tool('result', { study: 's1' })).text).toContain('Mesh normal: 3000000 cells, wall layers on 82 percent of the skin, y+ from 4 to 190.')
+    vi.stubEnv('FAKE_TUNEL_NULLS', '1')
+    await r.build()
+    expect((await r.tool('result', { study: 's1' })).text).toContain('Mesh normal: 3000000 cells, no wall layers were made.')
+  })
+
   it('says an item moved, and warns of a result that is not settled', async () => {
     vi.stubEnv('FAKE_TUNEL_SETTLED', 'not settled')
     await r.build()

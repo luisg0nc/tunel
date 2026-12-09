@@ -50,6 +50,8 @@ function isResult(value: unknown): value is KeptResult {
     isNumber(result.wind?.speed_ms) &&
     isVec3(result.wind?.direction) &&
     isNumber(result.mesh?.cells) &&
+    (result.mesh.layers_share === null || isNumber(result.mesh.layers_share)) &&
+    (result.mesh.yplus === null || (typeof result.mesh.yplus === 'object' && isNumber(result.mesh.yplus.min) && isNumber(result.mesh.yplus.max))) &&
     typeof result.mesh?.name === 'string' &&
     isNumber(result.reference?.area_mm2)
   )

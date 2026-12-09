@@ -138,7 +138,8 @@ async function build(ctx: TunelCtx, item: ItemInfo, context: BuildContext): Prom
     stop()
     return await answerOf(solved, { out, parts: builds, frames, problems })
   } catch (e) {
-    if (signal.aborted) return cancelled()
+    // The engine's own cancel is the same as ours: it is no problem to tell a person of.
+    if (signal.aborted || (e instanceof EngineFailed && e.code === 'cancelled')) return cancelled()
     return failed(e instanceof EngineFailed ? e.code : step, said(e))
   }
 }

@@ -6,7 +6,7 @@ import { z } from 'zod'
 import type { TunelCtx } from '../context'
 import { buildsOf, outOfDate, solvedOf, studiesOf } from '../solved'
 import type { Forces } from '../protocol'
-import { figure, kmh, liftWords, SETTLED, wayWords } from '../words'
+import { figure, kmh, liftWords, SETTLED, wallWords, wayWords } from '../words'
 
 const input = { study: z.string().max(40).describe('The id of the study.') }
 
@@ -39,7 +39,7 @@ async function result(ctx: TunelCtx, project: ProjectRef, id: string): Promise<T
     forceWords('Total', r.forces.total),
     ...Object.entries(r.forces.items).map(([item, f]) => forceWords(item, f)),
     ...(dropped ? [`The forces of ${dropped} more items are not kept.`] : []),
-    `Mesh ${r.mesh.name}: ${r.mesh.cells} cells, wall layers on ${figure(r.mesh.layers_share * 100)} percent of the skin, y+ ${figure(r.mesh.yplus.min)} to ${figure(r.mesh.yplus.max)} (mean ${figure(r.mesh.yplus.mean)}).`,
+    `Mesh ${r.mesh.name}: ${r.mesh.cells} cells, ${wallWords(r.mesh)}.`,
     `Pressure coefficient from ${figure(r.pressure.cp_min)} to ${figure(r.pressure.cp_max)}. Solver ${r.versions.solver}.`,
     ...(r.mesh.name === 'quick' ? ['A quick mesh is for comparing one study with another, not for a final number.'] : []),
     'Not modelled: rotating wheels, moving parts, fans, heat, compressible flow and unsteady flow.'

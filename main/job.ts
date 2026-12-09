@@ -19,7 +19,7 @@ export function jobOf(flow: Flow, frames: Record<string, Frame>, steps: Record<s
     protocol: 1,
     type: 'outside',
     items: flow.items.map((id) => ({ id, step: steps[id]!, matrix: intoFirst(first, frames[id]!) })),
-    wind: { speed_ms: flow.wind.speed_ms, direction: inFrameOf(first, airDirection(flow.wind)) },
+    wind: { speed_ms: flow.wind.speed_ms, direction: inFrameOf(first, airDirection(flow.wind)), ahead: inFrameOf(first, flow.wind.ahead) },
     up: upIn(first),
     // The plane z = h of the project is, in the first item's frame, `p . up = h - its own height`.
     ground: flow.ground && { offset_mm: flow.ground.at === 'lowest' ? null : flow.ground.at - first.position[2], moving: flow.ground.moving },

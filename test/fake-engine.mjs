@@ -15,7 +15,8 @@
 // Switches:
 //   FAKE_TUNEL_LOG=<file>      each run adds one line: {"argv": [...], "pid": n}, with "job" for a solve
 //   FAKE_TUNEL_DELAY_MS=<ms>   how long a solve takes, in its `solve` stage
-//   FAKE_TUNEL_FAIL=surface_open|overlap|mesh|diverged|timeout|no_solver|mach|crash   a solve ends in that failure
+//   FAKE_TUNEL_FAIL=surface_open|overlap|mesh|diverged|timeout|no_solver|mach|crash|cancelled   a solve ends in that failure
+//   FAKE_TUNEL_NULLS=1         a result with no wall layers: `mesh.layers_share` and `mesh.yplus` are null
 //   FAKE_TUNEL_HANG=solve      a solve never leaves its `solve` stage, until its process is ended or its input closes
 //   FAKE_TUNEL_VERSIONS=no-gmsh|no-solver|foundation|old|no-mpi   what `versions` finds
 //   FAKE_TUNEL_SETTLED=settled|nearly|not settled   how a solve says it settled (settled by default)
@@ -52,6 +53,7 @@ const FAILURES = {
   mesh: () => ({ code: 'mesh', at: 'mesh', message: 'The point the air starts from is inside a part, or a surface is open.' }),
   diverged: () => ({ code: 'diverged', at: 'solve', message: 'The solver diverged: Floating point exception' }),
   timeout: () => ({ code: 'timeout', at: 'solve', message: 'The solve did not finish in 235 minutes.' }),
+  cancelled: () => ({ code: 'cancelled', at: 'solve', message: 'The solve was cancelled.' }),
   crash: () => ({ code: 'crash', at: 'solve', message: 'FOAM FATAL ERROR: cannot open file' })
 }
 
@@ -85,7 +87,7 @@ function resultOf(job) {
     residuals: { p: 8e-5, U: 3e-5, k: 2e-5, omega: 1e-5 },
     drag_moved: MOVED[settled] ?? MOVED['not settled'],
     iterations: 412,
-    mesh: { name: job.mesh, cells: CELLS[job.mesh], layers_share: 0.82, yplus: { min: 4, mean: 48, max: 190 } },
+    mesh: { name: job.mesh, cells: CELLS[job.mesh], ...(env.FAKE_TUNEL_NULLS ? { layers_share: null, yplus: null } : { layers_share: 0.82, yplus: { min: 4, mean: 48, max: 190 } }) },
     wind: { speed_ms: speed, direction: job.wind.direction },
     up: job.up,
     ground: job.ground ? { offset_mm: job.ground.offset_mm ?? 0, moving: job.ground.moving } : null,
@@ -107,6 +109,13 @@ async function solve(job, out) {
   const fail = () => {
     send({ ok: false, ...FAILURES[asked](job) })
     process.exitCode = 1
+  }
+  // The job is held to the protocol: a thing's way that is no unit vector is the engine's `job` refusal.
+  const ahead = job.wind?.ahead
+  if (!Array.isArray(ahead) || ahead.length !== 3 || Math.abs(Math.hypot(...ahead) - 1) > 1e-6) {
+    send({ ok: false, code: 'job', at: 'job', message: 'wind.ahead must be a unit vector.' })
+    process.exitCode = 1
+    return
   }
   stage('surface', 'Reading the surfaces', 0.05)
   if (asked && FAILURES[asked] && ['surface_open', 'overlap', 'no_solver', 'mach'].includes(asked)) return fail()

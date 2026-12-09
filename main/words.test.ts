@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RESULT } from './testResult'
-import { figure, kmh, liftWords, meshWords, sentence, settledWords, trustWords, verdictOf, wayWords } from './words'
+import { figure, kmh, liftWords, meshWords, sentence, settledWords, trustWords, verdictOf, wallWords, wayWords } from './words'
 
 describe('the words of a number', () => {
   it('keeps three figures and no trailing zero', () => {
@@ -50,6 +50,15 @@ describe('verdictOf', () => {
 describe('how far to trust a result', () => {
   it('says the mesh, with how close the solve came', () => {
     expect(meshWords(RESULT)).toBe('Mesh normal: 3012340 cells, wall layers on 82 percent of the skin, y+ from 4 to 190, worst residual 0.00008.')
+  })
+
+  it('says that no wall layers were made, and leaves y+ out when there is none', () => {
+    const mesh = { ...RESULT.mesh, layers_share: null, yplus: null }
+    expect(wallWords(mesh)).toBe('no wall layers were made')
+    expect(meshWords({ ...RESULT, mesh })).toBe('Mesh normal: 3012340 cells, no wall layers were made, worst residual 0.00008.')
+    // Layers with no y+ says the share alone, and no y+ with no layers is not asked after.
+    expect(wallWords({ ...RESULT.mesh, yplus: null })).toBe('wall layers on 82 percent of the skin')
+    expect(wallWords({ ...RESULT.mesh, layers_share: null })).toBe('no wall layers were made')
   })
 
   it('says nothing more of a result that settled', () => {

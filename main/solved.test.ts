@@ -45,6 +45,23 @@ describe('solvedOf', () => {
   })
 })
 
+describe('a result with no wall layers', () => {
+  const bare = { ...RESULT, mesh: { ...RESULT.mesh, layers_share: null, yplus: null } }
+
+  it('is kept and read back as it is', () => {
+    expect(solvedOf(record(JSON.parse(JSON.stringify(dataOf(bare, {}, FRAMES)))))!.result.mesh).toEqual(bare.mesh)
+  })
+
+  it('is read from result.json, where a mesh field that is neither null nor a number is no result', async () => {
+    const out = join(root, 'bare')
+    mkdirSync(out)
+    writeFileSync(join(out, 'result.json'), JSON.stringify(bare))
+    expect((await resultIn(out))!.mesh.yplus).toBeNull()
+    writeFileSync(join(out, 'result.json'), JSON.stringify({ ...bare, mesh: { ...bare.mesh, layers_share: 'most' } }))
+    expect(await resultIn(out)).toBeNull()
+  })
+})
+
 describe('resultIn', () => {
   it('reads result.json of a build folder, the ramp with it', async () => {
     const out = join(root, 'a')

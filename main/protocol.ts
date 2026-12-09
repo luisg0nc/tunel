@@ -20,8 +20,11 @@ export interface Job {
   protocol: 1
   type: 'outside'
   items: JobItem[]
-  /** `direction` is the unit vector the air moves along. */
-  wind: { speed_ms: number; direction: Vec3 }
+  /**
+   * `direction` is the unit vector the air moves along. `ahead` is the unit vector the thing travels along, which is
+   * the study's own `wind.ahead` before any yaw or pitch: the engine aligns its box to it.
+   */
+  wind: { speed_ms: number; direction: Vec3; ahead: Vec3 }
   /** The project's +Z in the first item's frame. */
   up: Vec3
   /** null for free air. `offset_mm` is the plane `p . up = offset`; null means the lowest point of the items. */
@@ -59,7 +62,10 @@ export interface Result {
   /** The spread of drag over the last fifth of the run, over its mean. */
   drag_moved: number
   iterations: number
-  mesh: { name: MeshName; cells: number; layers_share: number; yplus: { min: number; mean: number; max: number } }
+  /**
+   * `layers_share` and `yplus` are null where no wall layers were made.
+   */
+  mesh: { name: MeshName; cells: number; layers_share: number | null; yplus: { min: number; mean: number; max: number } | null }
   wind: { speed_ms: number; direction: Vec3 }
   up: Vec3
   ground: { offset_mm: number; moving: boolean } | null

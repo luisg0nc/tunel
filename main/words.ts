@@ -39,9 +39,16 @@ export function settledWords(result: Trusted): string | null {
   return `${SETTLED[result.settled]}: the drag still moved by ${figure(result.drag_moved * 100)} percent over the last fifth of the run, and the worst residual was ${figure(worstOf(result))}. Do not take the forces as final.`
 }
 
+/** How much of the skin has wall layers, and the y+ there; where none were made, that none were. */
+export function wallWords({ layers_share, yplus }: Trusted['mesh']): string {
+  if (layers_share === null) return 'no wall layers were made'
+  const wall = `wall layers on ${figure(layers_share * 100)} percent of the skin`
+  return yplus === null ? wall : `${wall}, y+ from ${figure(yplus.min)} to ${figure(yplus.max)}`
+}
+
 /** What the mesh was, and how close the solve came. */
 export function meshWords({ mesh, residuals }: Trusted): string {
-  return `Mesh ${mesh.name}: ${mesh.cells} cells, wall layers on ${figure(mesh.layers_share * 100)} percent of the skin, y+ from ${figure(mesh.yplus.min)} to ${figure(mesh.yplus.max)}, worst residual ${figure(worstOf({ residuals }))}.`
+  return `Mesh ${mesh.name}: ${mesh.cells} cells, ${wallWords(mesh)}, worst residual ${figure(worstOf({ residuals }))}.`
 }
 
 /** All of how far to trust a result, in the order a person needs it. */

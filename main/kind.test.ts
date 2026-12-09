@@ -4,6 +4,7 @@ import type { BuildAnswer, KindDef } from '@molda/sdk'
 import { z } from 'zod'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flowKind } from './kind'
+import { solvedOf } from './solved'
 import { type Rig, rig, FLOW } from './testTorno'
 
 let r: Rig
@@ -194,6 +195,21 @@ describe('each way a build fails, in words', () => {
     const stop = new AbortController()
     stop.abort()
     expect((await r.build({ signal: stop.signal })).answer).toEqual({ ok: false, verdict: 'The build was cancelled.' })
+  })
+
+  it("answers the engine's own cancel as a cancelled build, with no problem to tell a person of", async () => {
+    vi.stubEnv('FAKE_TUNEL_FAIL', 'cancelled')
+    const { answer } = await r.build()
+    expect(answer).toEqual({ ok: false, verdict: 'The build was cancelled.' })
+    expect(answer.problems).toBeUndefined()
+  })
+
+  it('solves a result with no wall layers, and says so in the notes and the data', async () => {
+    vi.stubEnv('FAKE_TUNEL_NULLS', '1')
+    const { answer } = await r.build()
+    expect(answer.ok).toBe(true)
+    expect(answer.problems!.find((one) => one.code === 'trust')!.message).toBe('Mesh quick: 512340 cells, no wall layers were made, worst residual 0.00008.')
+    expect(solvedOf(r.records[0])!.result.mesh).toMatchObject({ layers_share: null, yplus: null })
   })
 
   it('ends the engine and answers cancelled when the signal aborts during the solve', async () => {

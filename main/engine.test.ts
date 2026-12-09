@@ -60,7 +60,7 @@ function jobIn(folder: string, over: Partial<Job> = {}) {
       { id: 'body', step: join(folder, 'body.step'), matrix: IDENTITY },
       { id: 'wing', step: join(folder, 'wing.step'), matrix: [...IDENTITY.slice(0, 3), 150, ...IDENTITY.slice(4)] }
     ],
-    wind: { speed_ms: 27.8, direction: [-1, 0, 0] },
+    wind: { speed_ms: 27.8, direction: [-1, 0, 0], ahead: [1, 0, 0] },
     up: [0, 0, 1],
     ground: { offset_mm: null, moving: true },
     air: { density: 1.225, viscosity: 1.5e-5 },
@@ -236,6 +236,25 @@ describe('solve', () => {
     const e = await failure(engine.solve(file, out, () => {}, never))
     expect({ code: e.code, stage: e.stage, message: e.message }).toEqual({ code, stage: at, message })
     expect(existsSync(join(out, 'result.json'))).toBe(false)
+  })
+
+  it("refuses a job whose way ahead is no unit vector, as the engine's own `job` failure", async () => {
+    const { engine, folder } = harness()
+    const { file, out } = jobIn(folder, { wind: { speed_ms: 27.8, direction: [-1, 0, 0], ahead: [2, 0, 0] } })
+    const e = await failure(engine.solve(file, out, () => {}, never))
+    expect(e).toMatchObject({ code: 'job', message: 'wind.ahead must be a unit vector.' })
+  })
+
+  it("rejects the engine's own cancel with its code, so that the build can tell it from a failure", async () => {
+    const { engine, folder } = harness({ FAKE_TUNEL_FAIL: 'cancelled' })
+    const { file, out } = jobIn(folder)
+    expect(await failure(engine.solve(file, out, () => {}, never))).toMatchObject({ code: 'cancelled', message: 'The solve was cancelled.' })
+  })
+
+  it('answers a result with no wall layers as nulls, when asked to', async () => {
+    const { engine, folder } = harness({ FAKE_TUNEL_NULLS: '1' })
+    const { file, out } = jobIn(folder)
+    expect((await engine.solve(file, out, () => {}, never)).mesh).toEqual({ name: 'quick', cells: 512_340, layers_share: null, yplus: null })
   })
 
   it('goes on past a listener that throws', async () => {
