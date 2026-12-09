@@ -274,10 +274,10 @@ def safe_names(ids: Sequence[str]) -> list[str]:
     return names
 
 
-def write_stl(surfaces: Surfaces, path: Path) -> None:
-    """One ASCII STL, a solid to an item, named by its id made safe. Metres."""
+def write_stl(surfaces: Surfaces, path: Path, names: Sequence[str] | None = None) -> None:
+    """One ASCII STL, a solid to an item, named by its id made safe (or by `names`). Metres."""
     parts = []
-    for name, made_one in zip(safe_names([s.id for s in surfaces]), surfaces):
+    for name, made_one in zip(names or safe_names([s.id for s in surfaces]), surfaces):
         a, b, c = (made_one.points[made_one.triangles[:, i]] for i in range(3))
         normals = np.cross(b - a, c - a)
         lengths = np.linalg.norm(normals, axis=1, keepdims=True)
