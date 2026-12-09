@@ -107,6 +107,18 @@ Numbers, for a 100 mm cube at 20 m/s unless said:
 - **Cancels:** during the mesh and twice during the solve, exit 143 within 0.13 s, no process left a second later, no
   case folder, and the out folder holds `run.log` only.
 
+`node test/real-solve.mjs` (3 above) has run, with 16 threads, in a container with Node 22 added to the image, and ended with
+exit 0: all 18 holds passed. It went through `main/engine.ts`, and needed no change.
+
+| Stage | Wall time | What it said |
+| --- | --- | --- |
+| Cube, free air | 4.0 min | nearly settled (drag moved 2.64 percent), Cd 1.224, Cl -0.003, Cs 0.015, drag 3.00 N, 475,188 cells |
+| Cube, moving ground | 3.6 min | nearly settled, Cd 1.589, Cl -0.019, Cs -0.007, drag 3.90 N, 456,766 cells, ground at -1.27 mm |
+| Duct, 5 m/s | 2.4 min | settled, 4.52 Pa lost against 3.38 Pa from Darcy-Weisbach (1.34 times), 8.0000 l/s in and out, Re 13,333, 499,564 cells |
+
+An earlier run of the same cube, through the engine alone, read Cd 1.209 and "nearly" at 0.5 percent. The two differ by
+1.2 percent, which is what a wake that does not settle does from one run to the next.
+
 What the run confirmed of the list that follows (it was a list of guesses from ESI's documentation):
 
 - A single-region STL's patch is `part_<name>`, not doubled. `inGroups` in `patchInfo` and `includedAngle` in
@@ -138,4 +150,3 @@ What the run confirmed of the list that follows (it was a list of guesses from E
 - A kept point (`locationInMesh`) outside the box altogether.
 - Everything "by eye" in the window (4 above): the View switches, the Cut plane, the probe, the arrows, "Out of date",
   closing MOLDA in the middle of a build, and the look of a yawed study.
-- `test/real-solve.mjs`, the run through the toolkit's own `main/engine.ts`, had never got past "no solver found".
