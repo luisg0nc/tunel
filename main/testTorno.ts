@@ -181,7 +181,8 @@ export function rig(): Rig {
       if (!context.signal.aborted) {
         records.unshift({
           item: 's1', number, status: answer.ok ? 'ok' : 'failed', startedAt: '', endedAt: '', verdict: answer.verdict, problems: answer.problems ?? [],
-          sources, kept: true, counts: { error: 0, warning: 0, info: 0 }, ...(answer.data === undefined ? {} : { data: answer.data })
+          sources, kept: true, counts: { error: 0, warning: 0, info: 0 }, ...(answer.data === undefined ? {} : { data: answer.data }),
+          ...(answer.scene ? { scene: answer.scene } : {}), ...(answer.alternates ? { alternates: answer.alternates } : {})
         })
       }
       return { answer, out, progress }

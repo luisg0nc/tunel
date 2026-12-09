@@ -27,6 +27,8 @@ export interface FlowShown {
     stand: Solved['stand']
     /** How many items' forces the record left out. */
     dropped: number
+    /** The colours of the pressure legend, lowest first: what the cut's plane is coloured with. Empty if the record has none. */
+    ramp: string[]
     /** How far to trust it: one sentence each. */
     trust: string[]
     /** Whether it is the study's newest good build. */
@@ -54,6 +56,7 @@ export function told(ctx: TunelCtx, project: ProjectRef, study: string, build: n
       frames: solved.frames,
       stand: solved.stand,
       dropped: solved.dropped ?? 0,
+      ramp: record.scene?.legend?.ramp.map((stop) => stop.colour) ?? [],
       trust: trustWords(solved.result),
       newest
     },

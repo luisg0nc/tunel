@@ -3,6 +3,7 @@
 // the host `activate` is handed.
 
 import type { UiHost } from '@molda/sdk/ui'
+import { registerCut } from './cut'
 import { registerLayer } from './layer'
 import { resultPanel } from './panel'
 
@@ -10,4 +11,6 @@ export function activate(host: UiHost): void {
   // As the manifest lists it.
   host.panels.register('flow', 'result', resultPanel(host))
   registerLayer(host)
+  // Cut: its switch and choices in the bar, and the layer that offers them and draws the plane.
+  registerCut(host)
 }

@@ -26,6 +26,7 @@ export const shown = (build = 3, more: Partial<FlowShown> = {}, result: KeptResu
     frames: FRAMES,
     stand: STAND,
     dropped: 0,
+    ramp: RESULT.ramp,
     trust: trustWords(result),
     newest: true
   },
