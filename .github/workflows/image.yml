@@ -1,0 +1,54 @@
+name: Engine image
+
+# Builds the engine's image from engine/Containerfile, pushes it to GitHub's registry and prints its digest and size for
+# toolkit.json's `container`. Run by hand only, for a release: nothing else pushes an image, and CI only builds one.
+# linux/amd64 alone: gmsh's wheel has no build for Linux on arm64.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Build and push
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/luisg0nc/tunel-engine
+      PLATFORM: linux/amd64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Log in to GitHub's registry
+        run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # One platform's manifest, with no attestation beside it, so that its digest is the one MOLDA pulls and runs.
+      - name: Build and push
+        run: |
+          docker buildx build --platform "$PLATFORM" --provenance=false --sbom=false \
+            -f engine/Containerfile --build-arg LOCK_SHA256="$(sha256sum engine/uv.lock | cut -d' ' -f1)" \
+            --tag "$IMAGE:sha-$GITHUB_SHA" --push --metadata-file metadata.json .
+      - name: The digest and size for toolkit.json
+        run: |
+          digest="$(jq -r '."containerimage.digest"' metadata.json)"
+          case "$digest" in sha256:*) ;; *) echo "The build said no digest: $digest" >&2; exit 1 ;; esac
+          bytes="$(docker buildx imagetools inspect --raw "$IMAGE@$digest" | jq '[.layers[].size] | add')"
+          megabytes=$(( (bytes + 999999) / 1000000 ))
+          lock="$(sha256sum engine/uv.lock | cut -d' ' -f1)"
+          {
+            echo "Pushed $IMAGE@$digest ($PLATFORM), $megabytes MB to download, made from uv.lock $lock."
+            echo
+            echo '```json'
+            jq -n --arg image "$IMAGE" --arg platform "$PLATFORM" --arg digest "$digest" --argjson megabytes "$megabytes" \
+              '{ container: { image: $image, digests: { ($platform): $digest }, megabytes: $megabytes } }'
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
