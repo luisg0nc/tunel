@@ -164,7 +164,9 @@ fills. It comes in by its inlets and leaves by its outlets, each a set of the bo
   "friction": { "max_pa": 3.2 },
   "air": { "n": [96, 48, 48], "box_mm": { "min": [-12600, -4200, -40], "max": [8400, 6000, 5400] },
            "speed_max_ms": 41.0, "cp_min": -1.8, "cp_max": 1.0 },
-  "lines": { "count": 120, "points": 21840 } }
+  "lines": { "count": 120, "points": 21840, "top_ms": 41.0,
+             "ramp": [{ "at": 0, "colour": "#1f4fa3" }, "...", { "at": 0.678049, "colour": "#7f898f" }, "...",
+                      { "at": 1, "colour": "#c8321e" }] } }
 ```
 
 - `settled` is `settled` when every residual is under 1e-4 and `drag_moved` is under 0.01, `nearly` when `drag_moved`
@@ -187,8 +189,13 @@ fills. It comes in by its inlets and leaves by its outlets, each a set of the bo
 - `friction`, `air` and `lines` came with the second version of tunel, and every result has them now. A reader takes a
   result without them as one of the first version's. `friction.max_pa` is where `friction.glb`'s ramp ends: the 99th
   percentile of the skin's wall shear stress, in Pa, and 0 where the solver wrote none. `air` is `air.bin`'s header:
-  the counts, the box in mm, the most speed in m/s and the range of pressure coefficient in the air (the ramp of
-  `lines.glb` runs from 0 to `speed_max_ms`). `lines` counts the flow lines of `lines.glb` and their points.
+  the counts, the box in mm, the most speed in m/s and the range of pressure coefficient in the air. `lines` counts the
+  flow lines of `lines.glb` and their points, and says what they are coloured by: `ramp`, 2 to 16 stops from 0 m/s at
+  `at` 0 to `top_ms` at 1, each above the one before, in `#rrggbb`, as a legend takes them. Round a thing in the wind
+  the speed is against the wind's, which has a grey stop of its own: blues are slower, oranges and red faster. The top
+  is 1.25 times the wind's speed, or the most speed if that is more, and at most twice the wind's; faster air takes the
+  last colour. `top_ms` and `ramp` came with tunel 0.2.1: a result without them colours its lines by `ramp` from 0 to
+  `speed_max_ms`.
 
 ## The result, through
 
@@ -205,7 +212,8 @@ fills. It comes in by its inlets and leaves by its outlets, each a set of the bo
   "versions": { "solver": "v2606", "gmsh": "4.15.2" }, "friction": { "max_pa": 0.6 },
   "air": { "n": [48, 48, 10], "box_mm": { "min": [0, -80, -0.8], "max": [200, 120, 40.8] },
            "speed_max_ms": 11.4, "cp_min": -12.0, "cp_max": 63.5, "p_unit": "Pa" },
-  "lines": { "count": 60, "points": 2850 } }
+  "lines": { "count": 60, "points": 2850, "top_ms": 11.4,
+             "ramp": [{ "at": 0, "colour": "#2a4c9c" }, "...", { "at": 1, "colour": "#d6452a" }] } }
 ```
 
 It has no `wind`, `up`, `ground`, `reference` or `forces`; `layers_share` and `yplus` are its only keys that may be null.
@@ -241,9 +249,14 @@ grid as fine as keeps the study under that count, each value the mean of those m
 
 - `friction.glb`: the skin as `flow.glb` has it, the same nodes and vertex order, coloured by the size of the wall
   shear stress in Pa, from 0 to `friction.max_pa` (the values over it take the last colour).
-- `lines.glb`: one node `skin`, every item's skin in one mesh, in `flow.glb`'s vertex order, unlit in a flat grey
-  (`#8a8a8a`), and one node `lines`, glTF mode 1 (LINES), with vertex colours from `ramp` by speed from 0 to
-  `air.speed_max_ms`. With no flow line, `lines` is a node with no mesh. Millimetres, Z up.
+- `lines.glb`: three nodes, millimetres, Z up. `skin` is every item's skin in one mesh, in `flow.glb`'s vertex order,
+  with normals, lit, in a light grey (`#aeb4b8`): its colour means nothing, so it is shaded to show its shape. `edges`,
+  glTF mode 1 (LINES), unlit, is where the skin turns by more than 50 degrees, in runs at least 3 % of its size long.
+  `lines`, mode 1 too, unlit, is the flow lines, with vertex colours by speed on `lines.ramp` up to `lines.top_ms`.
+  Round a thing in the wind the skin is solid, its edges dark, and each colour has a fourth value, how much of the line
+  is seen (its material blends): whole within 0.08 L of the skin, fading to a quarter at 0.45 L and beyond. Of air
+  through a part the skin is a wall seen through (blended, a sixth of it seen), its edges a mid grey, and the lines are
+  whole. With no flow line, `lines` is a node with no mesh, and `edges` is one where the skin has no sharp edge.
 - `probe.bin`: for each vertex of `flow.glb`, in its order over its nodes, three little-endian `float32`: the pressure
   coefficient, the pressure in Pa (gauge, with the job's density) and the wall shear stress in Pa (NaN where the solver
   wrote none). 12 bytes a vertex. Of a through study the first is the pressure in Pa too.
@@ -258,17 +271,22 @@ grid as fine as keeps the study under that count, each value the mean of those m
   value made up. Where the solver left no air that can be read, every cell is no air, there is no flow line, the
   solve still ends `ok`, and `run.log` says why.
 
-The flow lines start from a rake of 12 by 10 seeds over the items' frontal box widened by a fifth, a quarter of L
-ahead of them, none under the ground. Each is traced both ways (fourth-order Runge-Kutta, a step of half a cell) with
-the velocity taken between the cells' middles from those with air alone. A line ends at the box, in a cell with no
-air, after 400 steps each way, or where the air is under 1 % of the wind's speed. A line of fewer than 8 points is
-dropped, and each keeps points at least a cell apart.
+The flow lines start from 120 seeds: a rake of 8 by 5 over the items' frontal box widened by a fifth, a quarter of L
+ahead of them, none under the ground, and 80 spread evenly by area over the items' skin, each a cell of the air's grid
+out from its triangle, so that most lines run along the body and into its wake. Each is traced both ways (fourth-order
+Runge-Kutta, a step of half a cell) with the velocity taken between the cells' middles from those with air alone. A
+line ends at the box, in a cell with no air, after 400 steps each way, or where the air is under 1 % of the wind's
+speed. What is far from the items says little and fills the picture, so of each line only the run round its seed that
+stays within 0.4 L ahead of the items, 1 L behind them and 0.35 L to each side, above and below is kept (at least 6
+cells of the grid each way). A seed outside that starts no line. A line of fewer than 8 points is dropped, and each
+keeps points at least a cell apart.
 
 Of a through study the five files are the same, with these differences: `flow.glb` has one node, the item's, the
 body's wall alone, coloured by pressure in Pa from `pressure.min_pa` to `pressure.max_pa`. The air's box is the body's
 own box, its cells cubes at the same counts. The flow lines start on the inlets: 60 to an inlet and 120 in all, spread
 evenly by area over its triangles, each a cell of the air's grid in from its face, and a line ends where the air is
-under 1 % of the speed the case's turbulence is worked from (below).
+under 1 % of the speed the case's turbulence is worked from (below). Each is kept whole, and coloured by speed from
+still air to the fastest, `air.speed_max_ms`.
 
 ## The case
 

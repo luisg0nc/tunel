@@ -6,12 +6,13 @@
 // one nearest each way, and shows the slice the plane lies in, cell for cell, with nothing drawn where a cell has no air.
 // What the person has set stays in the window for the run (`createCutStore`), in no file.
 
-import type { Vec3 } from '@molda/sdk'
+import type { Plane, Vec3 } from '@molda/sdk'
 import type { Layer, LayerContext, LayerPointer, SceneToolDef, SceneToolState, UiHost } from '@molda/sdk/ui'
 import type * as Three from 'three'
 import { hasAir } from '../main/protocol'
 import type { FlowShown } from '../main/window'
 import { type Air, NO_AIR, readAir, TOP_BYTE } from './air'
+import { readWall, sectionOf, type Wall } from './wall'
 
 /**
  * What the cut needs of the build drawn, of either shape: the colours and the range they stand for (a coefficient outside,
@@ -22,6 +23,8 @@ interface Cutting {
   newest: boolean
   /** Whether the build wrote an air.bin. */
   air: boolean
+  /** Air through a part: the air is inside the wall, which the cut cuts and outlines. */
+  through: boolean
   ramp: string[]
   range: { min: number; max: number }
   up: Vec3
@@ -30,9 +33,9 @@ interface Cutting {
 
 /** The cut's part of what the main side told; null for a build it told nothing of. */
 function cuttingOf({ drawn, through }: FlowShown): Cutting | null {
-  if (through) return { build: through.build, newest: through.newest, air: through.result.air !== undefined, ramp: through.ramp, range: through.legend, up: through.up, direction: through.direction }
+  if (through) return { build: through.build, newest: through.newest, air: through.result.air !== undefined, through: true, ramp: through.ramp, range: through.legend, up: through.up, direction: through.direction }
   if (!drawn) return null
-  return { build: drawn.build, newest: drawn.newest, air: hasAir(drawn.result), ramp: drawn.ramp, range: drawn.cp, up: drawn.result.up, direction: drawn.result.wind.direction }
+  return { build: drawn.build, newest: drawn.newest, air: hasAir(drawn.result), through: false, ramp: drawn.ramp, range: drawn.cp, up: drawn.result.up, direction: drawn.result.wind.direction }
 }
 type Which = 'speed' | 'pressure'
 type Axis = 0 | 1 | 2
@@ -51,6 +54,15 @@ const WHICH: Array<{ id: Which; name: string }> = [
 ]
 /** A ramp for a result that does not carry its colours. */
 const PLAIN = ['#000000', '#ffffff']
+/**
+ * Of air through a part, the side of each of the frame's axes whose half of the wall the cut takes away: the side the
+ * app's first view of an item looks from (+x, -y and +z), so the plane is seen from there with nothing in front of it.
+ */
+const CUT_AWAY: Vec3 = [1, -1, 1]
+/** Under the openings' arrows and words, which are drawn at 900 and over. */
+const PLANE_ORDER = 800
+/** The builds whose air and wall the layers keep read, for a scene attached later: the newest of them. */
+const KEPT_BUILDS = 6
 
 // ---- What does not need a window. ----
 
@@ -204,11 +216,42 @@ export function cutTools(_host: UiHost, store: CutStore): SceneToolDef[] {
 
 const whyOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
+/** The window's ink, which the outline of a cut wall is drawn in; the second is for where the page does not say. */
+const inkColour = (): string => (typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() : '') || '#1d1b18'
+
+/** What the layers have read of one build: what the main side told, its air, and of air through a part its wall. */
+interface Read {
+  drawn: Cutting
+  air?: Air
+  /** Undefined while not read; null where it cannot be. */
+  wall?: Wall | null
+}
+
+const samePlane = (a: Plane | null, b: Plane | null): boolean =>
+  a === b || (a !== null && b !== null && [0, 1, 2].every((k) => Math.abs(a.at[k]! - b.at[k]!) < 1e-9 && a.normal[k] === b.normal[k]))
+
 /**
  * The layer that keeps the three tools' offer for each item, and draws the plane while the switch is on. It is attached
  * in every scene that draws a study, over the main content and over friction and the flow lines, and under no other.
+ *
+ * Of air through a part the air is inside the wall, so the plane alone would be hidden in it. There the cut also cuts
+ * the wall, through the item's controls in the window (`UiHost.scene.controls`), which every scene of the window draws
+ * by: the half on the side `CUT_AWAY` names goes, and the plane, drawn over what is in front of it, has the line where it
+ * meets the wall round it. A picture the agent takes has no controls of the window's, so there the plane and its outline
+ * are drawn over the whole wall. A scene draws at once with what the layers already read of its build, since a picture
+ * does not wait for what a layer reads.
  */
 export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: LayerContext) => () => void {
+  /** By `<project id> <item id> <build>`, the newest `KEPT_BUILDS`. */
+  const kept = new Map<string, Read>()
+  /** The items, by `<project id> <item id>`, whose wall a layer of this toolkit has cut in the window. */
+  const clipped = new Set<string>()
+  const keep = (at: string, read: Read): void => {
+    kept.delete(at)
+    kept.set(at, read)
+    for (const old of kept.keys()) if (kept.size > KEPT_BUILDS) kept.delete(old)
+  }
+
   return (layer, ctx) => {
     if (ctx.alternate !== null && ctx.alternate !== 'friction' && ctx.alternate !== 'lines') return () => {}
     const three = host.scene.three
@@ -219,15 +262,32 @@ export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: La
     /** What the main side said of the build drawn, and the air of it once it is read. */
     let drawn: Cutting | null = null
     let air: { build: number; air: Air } | null = null
+    /** The wall of the build drawn, of air through a part, once it is read: null where it cannot be. */
+    let wall: { build: number; wall: Wall | null } | null = null
     /** Counts what was asked of the main side, and of the file: an answer that comes after a newer question is dropped. */
     let asked = 0
     let loading = 0
     let plane: Three.Mesh | null = null
+    let outline: Three.LineSegments | null = null
     /** What the plane stands for: where its axis is and its middle, for a drag. */
     let at: { axis: Axis; min: number; size: number; middle: Vec3 } | null = null
     let drag: { start: number; from: number } | null = null
 
+    // What was read of this build already, for a scene attached after another, such as a picture's.
+    const first = ctx.build ? kept.get(`${key} ${ctx.build.number}`) : undefined
+    if (first) {
+      drawn = first.drawn
+      if (first.air) air = { build: first.drawn.build, air: first.air }
+      if (first.wall !== undefined) wall = { build: first.drawn.build, wall: first.wall }
+    }
+
     function remove(): void {
+      if (outline) {
+        layer.group.remove(outline)
+        outline.geometry.dispose()
+        ;(outline.material as Three.Material).dispose()
+        outline = null
+      }
       if (!plane) return
       layer.targets.remove(plane)
       layer.group.remove(plane)
@@ -239,8 +299,22 @@ export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: La
       at = null
     }
 
+    /** Cuts the item's wall in the window along this plane, or with null makes it whole again, if a layer cut it. */
+    function clipTo(clip: Plane | null): void {
+      if (clip === null && !clipped.has(key)) return
+      try {
+        if (!samePlane(host.scene.controls.get(item.id).clip, clip)) host.scene.controls.set(item.id, { clip })
+        if (clip) clipped.add(key)
+        else clipped.delete(key)
+      } catch (e) {
+        console.warn(`The wall of ${item.id} is not cut: ${whyOf(e)}`)
+      }
+    }
+
     function show(): void {
       remove()
+      // A wall is made whole when the cut is off or its build has no air, never while what it needs is being read.
+      if (live && (!isOn() || (drawn && (!drawn.air || !drawn.through)))) clipTo(null)
       if (!live || !air || !drawn || !isOn()) return layer.redraw()
       const { air: grid } = air
       const axes = axesOf(drawn.up, drawn.direction)
@@ -267,15 +341,36 @@ export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: La
       texture.magFilter = three.NearestFilter
       texture.minFilter = three.NearestFilter
       texture.needsUpdate = true
-      const material = new three.MeshBasicMaterial({ map: texture, side: three.DoubleSide, transparent: true, alphaTest: 0.5, depthWrite: false })
+      // Inside a wall the plane is drawn over it: in the window the wall in front of it is cut away, in a picture it is not.
+      const inside = drawn.through
+      const material = new three.MeshBasicMaterial({ map: texture, side: three.DoubleSide, transparent: true, alphaTest: 0.5, depthWrite: false, depthTest: !inside })
       plane = new three.Mesh(geometry, material)
       plane.name = 'cut'
       plane.frustumCulled = false
+      if (inside) plane.renderOrder = PLANE_ORDER
       const middle: Vec3 = [0, 0, 0]
       for (const k of [0, 1, 2] as const) middle[k] = k === axis ? 0 : (grid.min[k] + grid.max[k]) / 2
       at = { axis, min: grid.min[axis], size: grid.max[axis] - grid.min[axis], middle }
       layer.group.add(plane)
       layer.targets.add(plane)
+      if (inside) {
+        const centre: Vec3 = [...middle]
+        centre[axis] = along
+        const normal: Vec3 = [0, 0, 0]
+        normal[axis] = CUT_AWAY[axis]
+        clipTo({ at: centre, normal })
+        const section = wall?.build === drawn.build && wall.wall ? sectionOf(wall.wall, axis, along) : null
+        if (section && section.length > 0) {
+          const lines = new three.BufferGeometry()
+          lines.setAttribute('position', new three.Float32BufferAttribute(section, 3))
+          outline = new three.LineSegments(lines, new three.LineBasicMaterial({ color: inkColour(), depthTest: false, depthWrite: false, transparent: true }))
+          outline.name = 'cut-wall'
+          outline.renderOrder = PLANE_ORDER + 1
+          outline.frustumCulled = false
+          outline.raycast = () => {}
+          layer.group.add(outline)
+        }
+      }
       layer.redraw()
     }
 
@@ -287,23 +382,48 @@ export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: La
       }
     }
 
-    /** Reads the air of the build drawn, when the switch is on and it is not read yet, and shows the plane. */
+    /** The wall of a build, of air through a part: null, and said in the console, where it cannot be read. */
+    async function readWallOf(build: number): Promise<Wall | null> {
+      try {
+        const response = await fetch(host.builds.url(project, item.id, build, 'flow.glb'))
+        if (!response.ok) throw new Error(`flow.glb of #${build} could not be read (${response.status})`)
+        const read = readWall(await response.arrayBuffer())
+        if (!read) throw new Error(`flow.glb of #${build} has no wall tunel reads`)
+        return read
+      } catch (e) {
+        console.warn(`The cut of ${item.id} has no outline of the wall: ${whyOf(e)}`)
+        return null
+      }
+    }
+
+    /** Reads the air of the build drawn, and of air through a part its wall, when the switch is on and they are not read yet, and shows the plane. */
     async function refresh(): Promise<void> {
       const build = ctx.build?.number
       if (!live || !isOn() || build === undefined || !drawn || !drawn.air) return show()
-      if (air?.build === build) return show()
+      const wallWanted = drawn.through && wall?.build !== build
+      if (air?.build === build && !wallWanted) return show()
       const turn = ++loading
-      try {
-        const response = await fetch(host.builds.url(project, item.id, build, 'air.bin'))
-        if (!response.ok) throw new Error(`air.bin of #${build} could not be read (${response.status})`)
-        const read = readAir(await response.arrayBuffer())
-        if (!read) throw new Error(`air.bin of #${build} is not a file tunel reads`)
-        if (live && turn === loading) air = { build, air: read }
-      } catch (e) {
-        console.warn(`The cut of ${item.id} has no air to draw: ${whyOf(e)}`)
-        if (live && turn === loading) air = null
+      const walled = wallWanted ? readWallOf(build) : null
+      if (air?.build !== build) {
+        try {
+          const response = await fetch(host.builds.url(project, item.id, build, 'air.bin'))
+          if (!response.ok) throw new Error(`air.bin of #${build} could not be read (${response.status})`)
+          const read = readAir(await response.arrayBuffer())
+          if (!read) throw new Error(`air.bin of #${build} is not a file tunel reads`)
+          if (live && turn === loading) air = { build, air: read }
+        } catch (e) {
+          console.warn(`The cut of ${item.id} has no air to draw: ${whyOf(e)}`)
+          if (live && turn === loading) air = null
+        }
       }
       if (live && turn === loading) show()
+      if (walled) {
+        const read = await walled
+        if (!live || turn !== loading) return
+        wall = { build, wall: read }
+        show()
+      }
+      if (drawn && drawn.build === build) keep(`${key} ${build}`, { drawn, ...(air?.build === build ? { air: air.air } : {}), ...(wall?.build === build ? { wall: wall.wall } : {}) })
     }
 
     async function read(): Promise<void> {
@@ -312,6 +432,7 @@ export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: La
       if (build === undefined) {
         drawn = null
         air = null
+        wall = null
         return show()
       }
       let told: FlowShown
@@ -324,6 +445,7 @@ export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: La
       if (!live || turn !== asked) return
       drawn = cuttingOf(told)
       if (air?.build !== build) air = null
+      if (wall?.build !== build) wall = null
       // Only a layer that draws the newest good build says what the item offers: a side of Compare may draw an older one.
       if (drawn?.newest) {
         const offer = drawn.air ? null : { shown: false as const }
@@ -381,8 +503,13 @@ export function cutAttach(host: UiHost, store: CutStore): (layer: Layer, ctx: La
         }
       })
     ]
+    const theme = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null
+    const again = (): void => show()
+    theme?.addEventListener('change', again)
+    if (first && isOn()) show()
     void read()
     return () => {
+      theme?.removeEventListener('change', again)
       live = false
       asked++
       loading++

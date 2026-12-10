@@ -99,6 +99,13 @@ Friction tells you where the skin is dragged most, and the flow lines show where
 Use them to explain a number, not to replace it. The cut shows speed or pressure on a plane through the air, and a cell
 with no air (inside a part, under the ground) is left clear and must not be read as zero.
 
+The flow lines of a study built with tunel 0.2.1 or later are coloured by speed against the wind: grey is the wind's
+speed, blue slower (a wake, a stall), orange and red faster. Of air through a part they run from blue (still) to red
+(fastest), inside a faint wall. A study built before keeps its old lines, all one pale colour: offer to build it again
+if the person wants to read them. Of air through a part, the person's Cut takes away the near half of the wall at the
+plane; your `look` picture keeps the wall whole and draws the plane and its outline over it, so describe the plane, not
+the wall around it.
+
 ## Requirements
 
 When the person states a goal in numbers, put it in the brief as a requirement on the study, with one of these checks.

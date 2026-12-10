@@ -1,4 +1,10 @@
-"""Flow lines through the sampled air: from a rake of seeds ahead of the items, each traced both ways.
+"""Flow lines through the sampled air: from a rake of seeds ahead of the items and seeds just off their skin, each traced
+both ways, and kept near the items. Of a through study, from seeds on the inlets.
+
+The rake shows the air that passes. The seeds off the skin show what the air does where it matters, along the body and
+into its wake. What is far from the items says little and fills the picture, so a line of a thing in the wind is kept
+only within `KEEP_AHEAD` L ahead of the items, `KEEP_BEHIND` L behind them and `KEEP_ROUND` L to each side, above and
+below.
 
 A line is integrated along the air's direction (fourth-order Runge-Kutta, a step of half a cell), with the velocity
 taken between the cells' middles. Only cells with air are weighed, and a line ends where its point is in a cell with
@@ -20,8 +26,14 @@ from .air import Grid
 from .job import Job
 from .surface import Surface, Surfaces
 
-#: Seeds across the items and up them.
-ACROSS, UP = 12, 10
+#: Seeds of the rake across the items and up them.
+ACROSS, UP = 8, 5
+#: Seeds just off the skin of a thing in the wind, spread over it by area, and how far off it, in cells of the air's grid.
+NEAR, OFF = 80, 1.0
+#: What is kept of a line round a thing in the wind, in L: ahead of the items, behind them, and to each side, above and below.
+KEEP_AHEAD, KEEP_BEHIND, KEEP_ROUND = 0.4, 1.0, 0.35
+#: The fewest cells of the air's grid it reaches past the items, whatever L is: room for a line's fewest points.
+KEEP_CELLS = 6
 #: The rake is the items' frontal box widened by this share, a quarter of L ahead of them.
 WIDER = 0.2
 AHEAD = 0.25
@@ -71,31 +83,83 @@ def rake(grid: Grid, job: Job, surfaces: Surfaces) -> np.ndarray:
     return np.array(seeds)
 
 
+def _spread(corners: np.ndarray, count: int, off_mm: float) -> np.ndarray:
+    """`count` points spread evenly by area over triangles (mm), each `off_mm` along its triangle's normal from it: out
+    of a surface turned outward, or into it for a negative `off_mm`."""
+    vectors = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    areas = np.linalg.norm(vectors, axis=1)
+    if count < 1 or areas.sum() <= 0:
+        return np.zeros((0, 3))
+    reach = np.cumsum(areas) / areas.sum()
+    seeds = []
+    for k in range(count):
+        at = (k + 0.5) / count
+        t = min(int(np.searchsorted(reach, at)), len(areas) - 1)
+        before = reach[t - 1] if t else 0.0
+        r1 = (at - before) / (reach[t] - before) if reach[t] > before else 0.5
+        r2 = (k * _TURN) % 1.0
+        a, b, c = corners[t]
+        root = np.sqrt(r1)
+        on = (1 - root) * a + root * (1 - r2) * b + root * r2 * c
+        seeds.append(on + vectors[t] / areas[t] * off_mm)
+    return np.array(seeds).reshape(-1, 3)
+
+
 def inlet_seeds(body: Surface, regions: Mapping[str, np.ndarray], inlets: Sequence[str], cell_mm: float) -> np.ndarray:
     """The seeds of a through study, in mm: spread evenly by area over each inlet's triangles, `PER_INLET` to an inlet
     and `MOST_SEEDS` in all, each a cell of the air's grid in from its triangle."""
     each = min(PER_INLET, MOST_SEEDS // max(len(inlets), 1))
-    seeds = []
     points = body.points * 1000
-    for name in inlets:
-        corners = points[body.triangles[np.asarray(regions[name], dtype=np.int64)]]
-        vectors = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-        areas = np.linalg.norm(vectors, axis=1)
-        if areas.sum() <= 0:
-            continue
-        reach = np.cumsum(areas) / areas.sum()
-        for k in range(each):
-            at = (k + 0.5) / each
-            t = min(int(np.searchsorted(reach, at)), len(areas) - 1)
-            before = reach[t - 1] if t else 0.0
-            r1 = (at - before) / (reach[t] - before) if reach[t] > before else 0.5
-            r2 = (k * _TURN) % 1.0
-            a, b, c = corners[t]
-            root = np.sqrt(r1)
-            on = (1 - root) * a + root * (1 - r2) * b + root * r2 * c
-            # The triangles are turned outward, so in is against their normal.
-            seeds.append(on - vectors[t] / areas[t] * cell_mm)
-    return np.array(seeds).reshape(-1, 3)
+    # The triangles are turned outward, so in is against their normal.
+    found = [_spread(points[body.triangles[np.asarray(regions[name], dtype=np.int64)]], each, -cell_mm) for name in inlets]
+    return np.concatenate(found).reshape(-1, 3) if found else np.zeros((0, 3))
+
+
+def skin_seeds(surfaces: Surfaces, cell_mm: float, count: int = NEAR) -> np.ndarray:
+    """The seeds just off the skin of a thing in the wind, in mm: `count` spread evenly by area over every item's
+    triangles, each `OFF` cells out from its triangle."""
+    corners = [s.points[s.triangles] * 1000 for s in surfaces if len(s.triangles)]
+    if not corners:
+        return np.zeros((0, 3))
+    return _spread(np.concatenate(corners), count, OFF * cell_mm)
+
+
+def seeds_of(grid: Grid, job: Job, surfaces: Surfaces) -> np.ndarray:
+    """The seeds of a thing in the wind: the rake, then those off the skin."""
+    return np.concatenate([rake(grid, job, surfaces), skin_seeds(surfaces, grid.cell_mm)])
+
+
+def length_of(job: Job, surfaces: Surfaces) -> float:
+    """L: the items' length along the way ahead, in mm."""
+    points = np.concatenate([s.points for s in surfaces]) * 1000
+    return float(np.ptp(points @ _frame(job)[0]))
+
+
+def kept_box(job: Job, surfaces: Surfaces, cell_mm: float = 0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """What a line of a thing in the wind is kept within: the frame of `_frame` as the columns of a matrix, and the
+    lowest and highest along each of its three ways, in mm. On a coarse grid it reaches at least `KEEP_CELLS` cells
+    (`cell_mm`) past the items each way, so that a line kept still has its points and the seeds off the skin are in it."""
+    points = np.concatenate([s.points for s in surfaces]) * 1000
+    a, s, u = _frame(job)
+    frame = np.column_stack([a, s, u])
+    along = points @ frame
+    low, high = along.min(axis=0), along.max(axis=0)
+    length = length_of(job, surfaces)
+    grow = np.maximum(np.array([[KEEP_BEHIND, KEEP_ROUND, KEEP_ROUND], [KEEP_AHEAD, KEEP_ROUND, KEEP_ROUND]]) * length, KEEP_CELLS * cell_mm)
+    return frame, low - grow[0], high + grow[1]
+
+
+def _kept(points: np.ndarray, seed: int, box: tuple[np.ndarray, np.ndarray, np.ndarray]) -> np.ndarray:
+    """The run of a line's points round its seed that is inside the box; none where the seed is not."""
+    frame, low, high = box
+    along = points @ frame
+    inside = ((along >= low) & (along <= high)).all(axis=1)
+    if not inside[seed]:
+        return points[:0]
+    outside = np.flatnonzero(~inside)
+    start = outside[outside < seed].max() + 1 if (outside < seed).any() else 0
+    end = outside[outside > seed].min() if (outside > seed).any() else len(points)
+    return points[start:end]
 
 
 class _Field:
@@ -222,9 +286,11 @@ def trace(
     still_ms: float | None = None,
 ) -> list[np.ndarray]:
     """The flow lines, each an array of points in mm from where the air comes to where it goes: from the rake ahead of
-    the items, or from `seeds`. A line ends where the air is under `still_ms` (by default a hundredth of the wind's)."""
+    the items and off their skin (`seeds_of`), or from `seeds`. A line ends where the air is under `still_ms` (by
+    default a hundredth of the wind's). Round a thing in the wind it is kept within `kept_box`."""
     field = _Field(grid, U, has_air, surfaces, keep_in=job.through)
-    seeds = rake(grid, job, surfaces) if seeds is None else np.asarray(seeds, dtype=float).reshape(-1, 3)
+    seeds = seeds_of(grid, job, surfaces) if seeds is None else np.asarray(seeds, dtype=float).reshape(-1, 3)
+    box = None if job.through or not surfaces else kept_box(job, surfaces, grid.cell_mm)
     if not len(seeds):
         return []
     _, ok = field.at(seeds)
@@ -240,6 +306,10 @@ def trace(
         if not (ok[i] and moving[i]):
             continue
         points = np.array([*reversed(behind[i]), seed, *ahead[i]])
+        if box is not None:
+            points = _kept(points, len(behind[i]), box)
+            if not len(points):
+                continue
         line = _thinned(points, grid.cell_mm)
         if len(line) >= FEWEST_POINTS:
             traced.append(line)

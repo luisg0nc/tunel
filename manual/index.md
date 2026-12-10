@@ -155,7 +155,7 @@ The panel also says how far to trust the result:
 - Where air comes back in at an outlet, see "Short outlets".
 
 The Cut and the probe work as they do outside, but the pressure is in pascals, gauge, and there is no pressure
-coefficient. A study of air through a part is out of date only when its part has been built since. Moving the part
+coefficient. The Cut also cuts the part's wall, so you can see the plane inside it (see "Seeing the air"). A study of air through a part is out of date only when its part has been built since. Moving the part
 changes nothing.
 
 ## Seeing the air
@@ -168,8 +168,17 @@ The study's page can show three contents. You pick one with the View buttons und
 - Pressure is the default: the skin coloured by the pressure coefficient.
 - Friction colours the skin by the wall shear stress, in pascals. The top of the legend is the 99th percentile, and
   anything above it takes the last colour.
-- Flow lines draws up to 120 lines of air through the box round the parts, coloured by speed. The skin is grey.
-  A line stops where it leaves the box, runs into a part or the ground, or where the air has nearly stopped.
+- Flow lines draws up to 120 lines of air round the parts. Most start just off the skin, so they follow the body and
+  run into its wake. They are coloured by speed against the wind: grey is the wind's speed (marked "wind" on the
+  legend), blue is slower and orange to red is faster. A line fades as it gets further from the parts, and the parts
+  are drawn in a shaded grey with their edges, so a line behind them is hidden. A line stops where it runs into a
+  part or the ground, where the air has nearly stopped, or a little way out from the parts: 0.4 of their length
+  ahead, one length behind and about a third of a length to the sides, above and below.
+- Of air through a part, Flow lines draws the wall faintly, with its edges, so the lines inside it show. They are
+  coloured from still air (blue) to the fastest (red).
+
+A study built with tunel 0.2.0 keeps the flow lines it was built with: pale lines over a flat grey body. Rebuild it to
+see them as above.
 
 **Reading a value.** Hold the pointer over the skin, on the pressure or the friction content, and a line by the pointer
 says "Cp -0.42, -196 Pa, shear 1.3 Pa": the pressure coefficient, the pressure in pascals (gauge, so 0 is the air far
@@ -182,12 +191,17 @@ lies and what it shows.
 | Choice | Options |
 | --- | --- |
 | Plane | Section, Lengthwise or Level. Section is a cross-section: a plane across the way the thing travels. Lengthwise is a plane along the way, from the front to the back and up. Level is a plane parallel to the ground. |
-| Shows | Speed or pressure. Speed uses the flow lines' scale and pressure uses the pressure legend's. |
+| Shows | Speed or pressure. Speed runs from still air, in the pressure legend's first colour, to the fastest air, in its last. Pressure uses the pressure legend's scale. |
 
 Drag the plane in the view to move it, or use the field on the switch's card. It stops at the middle of a cell of the
 air's grid, so each cell is one block of colour. Cells inside a part or under the ground have no air and are left clear.
 Cut shows on all three contents. It is offered only for a study with the new files, and your place is kept until you
 close MOLDA.
+
+Of air through a part the air is inside the wall, so the Cut cuts the wall too: the half of the part nearer to where
+the view first looks from is taken away at the plane, and a dark outline marks where the wall meets it. The plane's
+colours are drawn over what is left of the wall. Switch the Cut off and the whole part comes back. A picture Claude
+takes of the study does not cut the wall, but draws the plane and its outline over it.
 
 ## Requirements
 

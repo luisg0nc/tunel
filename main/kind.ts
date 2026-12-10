@@ -19,7 +19,7 @@ import { carried } from './refs'
 import { framesOf, buildsOf, dataOf, dataThrough, placeOf, solvedOf, staleOf, throughOf } from './solved'
 import { type Stand, standOf } from './frames'
 import { GRACE_S, jobOf, runSeconds, throughJobOf } from './job'
-import { hasAir, type JobOpening, type Result, type ThroughResult } from './protocol'
+import { hasAir, type JobOpening, type Result, type ThroughResult, type WithAir } from './protocol'
 import { moveWatch, REBUILD_NOTE } from './window'
 import { FLOW_FILE, FLOW_MAX_BYTES, MOST_SPEED_MS, type Flow, type ThroughFlow, itemsNamed, readFlow, template, throughTemplate } from './study'
 import { backFlowWords, capped, figure, machWords, meshWords, settledWords, slowFlowWords, throughSettledWords, throughVerdictOf, verdictOf } from './words'
@@ -104,12 +104,49 @@ const there = async (file: string): Promise<boolean> => {
  * The other contents of a solve of slice 2, each only when its file is in `out` and its numbers make a lawful legend.
  * A result of slice 1, or a file the engine did not leave, is no alternate and no fault: the page draws what there is.
  */
-async function alternatesOf(result: Pick<Result, 'ramp'> & Partial<Pick<Result, 'friction' | 'air' | 'lines'>>, out: string): Promise<Alternate[]> {
+const COLOUR = /^#[0-9a-f]{6}$/i
+
+/** Whether the engine's stops make a ramp a legend can have: 2 to 16, from 0 to 1, each above the one before, #rrggbb. */
+const lawfulRamp = (ramp: unknown): ramp is Legend['ramp'] =>
+  Array.isArray(ramp) &&
+  ramp.length >= 2 &&
+  ramp.length <= 16 &&
+  ramp.every(
+    (stop: { at?: unknown; colour?: unknown } | null, i) =>
+      typeof stop?.at === 'number' &&
+      Number.isFinite(stop.at) &&
+      typeof stop.colour === 'string' &&
+      COLOUR.test(stop.colour) &&
+      (i === 0 ? stop.at === 0 : stop.at > (ramp[i - 1] as { at: number }).at) &&
+      (i < ramp.length - 1 || stop.at === 1)
+  )
+
+/**
+ * The legend of the flow lines: their speed as the engine coloured them (`LinesInfo`), round a thing in the wind against
+ * the wind's, which is marked; of an engine before 0.2.1, the result's ramp up to the fastest air. Null where no legend can
+ * be had of what the engine says, and the lines are then left out rather than drawn under a legend that is not theirs.
+ * With no air that moves there are none to draw.
+ */
+export function linesLegend(result: Pick<WithAir, 'ramp' | 'air' | 'lines'> & { wind?: { speed_ms: number } }): Legend | null {
+  if (!lawful(result.air.speed_max_ms)) return null
+  const { top_ms: top, ramp } = result.lines
+  if (top === undefined && ramp === undefined) return { label: 'Speed', unit: 'm/s', min: 0, max: result.air.speed_max_ms, ramp: rampOf(result) }
+  if (top === undefined || !lawful(top) || !lawfulRamp(ramp)) return null
+  const wind = result.wind?.speed_ms
+  if (wind === undefined || !(wind > 0 && wind < top)) return { label: 'Speed', unit: 'm/s', min: 0, max: top, ramp }
+  return { label: 'Speed', unit: 'm/s', min: 0, max: top, ramp, marks: [{ value: wind, label: 'wind' }], note: 'Blue is slower than the wind, red is faster' }
+}
+
+async function alternatesOf(
+  result: Pick<Result, 'ramp'> & Partial<Pick<Result, 'friction' | 'air' | 'lines' | 'wind'>>,
+  out: string
+): Promise<Alternate[]> {
   if (!hasAir(result)) return []
   const ramp = rampOf(result)
+  const lines = linesLegend(result)
   const wanted: Array<{ name: string; label: string; file: string; legend: Legend; ok: boolean }> = [
     { name: 'friction', label: 'Friction', file: 'friction.glb', legend: { label: 'Wall shear', unit: 'Pa', min: 0, max: result.friction.max_pa, ramp }, ok: lawful(result.friction.max_pa) },
-    { name: 'lines', label: 'Flow lines', file: 'lines.glb', legend: { label: 'Speed', unit: 'm/s', min: 0, max: result.air.speed_max_ms, ramp }, ok: lawful(result.air.speed_max_ms) }
+    ...(lines === null ? [] : [{ name: 'lines', label: 'Flow lines', file: 'lines.glb', legend: lines, ok: true }])
   ]
   const found: Alternate[] = []
   for (const { name, label, file, legend, ok } of wanted) {

@@ -111,6 +111,29 @@
   },
   "lines": {
     "count": 60,
-    "points": 2758
+    "points": 2758,
+    "top_ms": 6.0,
+    "ramp": [
+      {
+        "at": 0.0,
+        "colour": "#2a4c9c"
+      },
+      {
+        "at": 0.25,
+        "colour": "#2f8db8"
+      },
+      {
+        "at": 0.5,
+        "colour": "#3aa98a"
+      },
+      {
+        "at": 0.75,
+        "colour": "#e2b42c"
+      },
+      {
+        "at": 1.0,
+        "colour": "#d6452a"
+      }
+    ]
   }
 }

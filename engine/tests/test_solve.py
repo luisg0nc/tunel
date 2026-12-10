@@ -382,7 +382,9 @@ def test_a_solve_leaves_the_air_the_lines_the_friction_and_the_probe(tmp_path, w
     assert np.isnan(told.speed[inside]).all() and np.isfinite(told.speed[~inside]).all()
     assert result["lines"]["count"] > 0 and result["lines"]["points"] >= 8 * result["lines"]["count"]
     document, _ = glb.read_glb(out / "lines.glb")
-    assert [n["name"] for n in document["nodes"]] == ["skin", "lines"]
+    assert [n["name"] for n in document["nodes"]] == ["skin", "edges", "lines"]
+    # Coloured against the wind's speed, which has a stop of its own.
+    assert result["lines"] == {**result["lines"], **glb.line_colours(result["air"]["speed_max_ms"], result["wind"]["speed_ms"])}
     flow, _ = glb.read_glb(out / "flow.glb")
     vertices = sum(flow["accessors"][m["primitives"][0]["attributes"]["POSITION"]]["count"] for m in flow["meshes"])
     assert (out / "probe.bin").stat().st_size == 12 * vertices
@@ -399,7 +401,7 @@ def test_a_solve_with_no_sampled_air_still_ends_with_none(tmp_path, write_job, s
     result = engine.solve(job, out)
     check(result, ["body"])
     assert np.isnan(air_file.read((out / "air.bin").read_bytes()).speed).all()
-    assert result["lines"] == {"count": 0, "points": 0}
+    assert result["lines"]["count"] == 0 and result["lines"]["points"] == 0
     assert "no air" in (out / "run.log").read_text()
 
 

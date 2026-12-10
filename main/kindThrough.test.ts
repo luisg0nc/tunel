@@ -74,6 +74,13 @@ describe('a good build of air through a part', () => {
       ['lines', join(out, 'lines.glb')]
     ])
     expect(answer.alternates![0]!.content.legend).toMatchObject({ label: 'Wall shear', unit: 'Pa', max: 3.2 })
+    // Through a part there is no wind: the lines run from still air to the fastest, with no mark and no note.
+    const lines = answer.alternates![1]!.content.legend!
+    expect(lines).toMatchObject({ label: 'Speed', unit: 'm/s', min: 0 })
+    expect(lines.max).toBeGreaterThan(0)
+    expect(lines).not.toHaveProperty('marks')
+    expect(lines).not.toHaveProperty('note')
+    expect(lines.ramp.map((stop) => stop.colour)).toEqual(['#2a4c9c', '#2f8db8', '#3aa98a', '#e2b42c', '#d6452a'])
   })
 
   it("asks torno for the STEP of the one body alone, of the build it was handed, and its faces by the carried refs", async () => {
