@@ -214,6 +214,28 @@ describe('activate', () => {
     expect((await check())[1]).toMatchObject({ fix: "tunel's Python environment could not be made: no network" })
   })
 
+  it('in a container, asks for Docker and the image in place of uv, and gets the image with the same action', async () => {
+    const { host, uv, environment, actions, sync, check } = fakeHost()
+    Object.assign(host.engine, {
+      where: () => 'container',
+      runtime: async () => ({ found: true, kind: 'docker', version: '29.8.1', usable: true })
+    })
+    environment.mockResolvedValue({
+      made: false,
+      current: false,
+      dir: '/nowhere',
+      problem: 'The image is not here yet: press Get the image.',
+      image: { ref: `ghcr.io/luisg0nc/tunel-engine@sha256:${'0'.repeat(64)}`, megabytes: 700 }
+    } as never)
+    activate(host)
+    const checks = await check()
+    expect(checks.map((one) => one.id)).toEqual(['container', 'image', 'environment', 'environment-current', 'gmsh', 'solver'])
+    expect(checks[1]).toMatchObject({ ok: false, setup: true, action: { id: MAKE, label: 'Get the image, about 700 MB' } })
+    expect(uv).not.toHaveBeenCalled()
+    await actions.get(MAKE)!(() => {}, new AbortController().signal)
+    expect(sync).toHaveBeenCalledWith({ project: 'engine' }, expect.any(Function), expect.any(AbortSignal))
+  })
+
   it('is ready on the stand-in, with no uv and no environment', async () => {
     vi.stubEnv('MOLDA_TEST', '1')
     vi.stubEnv('MOLDA_TUNEL_ENGINE', FAKE)
