@@ -36,8 +36,8 @@ describe('the manifest', () => {
     expect(manifest).toStrictEqual({
       id: 'tunel',
       name: 'tunel',
-      version: '0.1.0',
-      sdk: '^1.1.0',
+      version: '0.2.0',
+      sdk: '^1.2.0',
       description: 'Flow studies of torno parts in a wind tunnel on this computer: the drag, the lift and the pressure on the skin, solved with OpenFOAM',
       icon: { light: 'icons/tunel.svg' },
       items: [{ kind: 'flow', name: 'Flow study' }],
@@ -45,9 +45,19 @@ describe('the manifest', () => {
       main: 'dist/main.js',
       ui: 'dist/ui.js',
       panels: [{ id: 'result', kind: 'flow', name: 'Result' }],
-      skill: 'skill'
+      skill: 'skill',
+      // The image's digest is written by a release, from what the image workflow printed.
+      container: { image: 'ghcr.io/luisg0nc/tunel-engine', digests: { 'linux/amd64': manifest.container.digests['linux/amd64'] }, megabytes: 650 }
     })
     expect(SDK_VERSION).toMatch(/^1\./)
+  })
+
+  // gmsh has no wheel for Linux on arm64, so there is no image for it; MPI fits in a container's own shared memory.
+  it('offers its image for amd64 alone, by digest, with no network and no more shared memory', () => {
+    expect(manifest.container.digests['linux/amd64']).toMatch(/^sha256:[0-9a-f]{64}$/)
+    expect(Object.keys(manifest.container.digests)).toEqual(['linux/amd64'])
+    expect(manifest.container).not.toHaveProperty('network')
+    expect(manifest.container).not.toHaveProperty('shm')
   })
 
   // The logo rules of docs/toolkits.md: a regular `.svg` file under 64 KB that starts as an SVG, with `xmlns` and a

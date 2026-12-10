@@ -1,8 +1,8 @@
 {
   "id": "tunel",
   "name": "tunel",
-  "version": "0.1.0",
-  "sdk": "^1.1.0",
+  "version": "0.2.0",
+  "sdk": "^1.2.0",
   "description": "Flow studies of torno parts in a wind tunnel on this computer: the drag, the lift and the pressure on the skin, solved with OpenFOAM",
   "icon": { "light": "icons/tunel.svg" },
   "items": [{ "kind": "flow", "name": "Flow study" }],
@@ -10,5 +10,10 @@
   "main": "dist/main.js",
   "ui": "dist/ui.js",
   "panels": [{ "id": "result", "kind": "flow", "name": "Result" }],
-  "skill": "skill"
+  "skill": "skill",
+  "container": {
+    "image": "ghcr.io/luisg0nc/tunel-engine",
+    "digests": { "linux/amd64": "sha256:0000000000000000000000000000000000000000000000000000000000000000" },
+    "megabytes": 650
+  }
 }

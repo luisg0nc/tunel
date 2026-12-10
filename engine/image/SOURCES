@@ -1,0 +1,45 @@
+The image of tunel's engine, and where the source of each program in it is
+
+This image is an aggregate. tunel's own code is not in it: MOLDA mounts the toolkit's folder and runs the engine from
+there. Each program below is carried as its makers built it, unchanged, and runs as a program of its own.
+
+This offering is not approved or endorsed by OpenCFD Limited.
+OPENFOAM® is a registered trade mark of OpenCFD Limited.
+
+The base image
+
+  opencfd/openfoam-default:2512@sha256:33fb575aa9980d2bc42fd58c75ae698c489293ba30c991380fe3f899c622f319
+  OpenCFD's image of ESI's OpenFOAM v2512 on Ubuntu 24.04, by its digest.
+
+OpenFOAM v2512 (ESI, OpenCFD Ltd.), GPL-3.0-or-later: /licenses/GPL-3.0
+
+  The Ubuntu packages openfoam2512, openfoam2512-default and the others named openfoam2512-* in packages.txt, from
+  OpenCFD's package repository, as the base image holds them.
+  Source: the base image holds it, in the package openfoam2512-source, under /usr/lib/openfoam/openfoam2512/src.
+  The same release from ESI: https://dl.openfoam.com/source/v2512/OpenFOAM-v2512.tgz
+  and its repository: https://develop.openfoam.com/Development/openfoam, tag OpenFOAM-v2512.
+
+gmsh 4.15.2, GPL-2.0-or-later with the exceptions in its licence: /licenses/gmsh.txt
+
+  The program of gmsh's wheel from PyPI, in /opt/venv, as engine/uv.lock pins it.
+  Source: https://gmsh.info/src/gmsh-4.15.2-source.tgz
+  and its repository: https://gitlab.onelab.info/gmsh/gmsh, tag gmsh_4_15_2.
+
+The Python packages in /opt/venv
+
+  Each with its version in python-packages.txt, as engine/uv.lock pins them, from PyPI: the source of each is on its
+  page there, https://pypi.org/project/<name>/<version>/. Each one's licence is in its folder <name>-<version>.dist-info
+  under /opt/venv/lib/python3.12/site-packages. numpy's is also /licenses/numpy.txt.
+
+The Ubuntu packages
+
+  Every Debian package in the image, with its version and its source package's name and version, is in packages.txt.
+  Its licence is in /usr/share/doc/<package>/copyright. Open MPI, Python and the libraries gmsh loads are among them.
+  The source of each, by the source package's name and version in packages.txt:
+
+    apt-get source <source package>=<version>
+
+  from Ubuntu's archive (https://launchpad.net/ubuntu/+source/<source package>), or for openfoam2512-* from OpenCFD's
+  repository, as above.
+
+GPL-2.0 is at /licenses/GPL-2.0. To ask for any of these sources, open an issue at https://github.com/luisg0nc/tunel.
