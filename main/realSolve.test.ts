@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { cubeJob, darcyDrop, defaultThreads, ductFaces, ductJob, DUCT_MM, parseArgs } from '../test/real-solve.mjs'
+import { containerRun, cubeJob, darcyDrop, defaultThreads, ductFaces, ductJob, DUCT_MM, parseArgs } from '../test/real-solve.mjs'
 
 const FIXTURES = process.env.TUNEL_ENGINE_FIXTURES ?? fileURLToPath(new URL('../engine/tests/fixtures/', import.meta.url))
 const has = (name: string): boolean => existsSync(join(FIXTURES, name))
@@ -100,12 +100,51 @@ describe('the options', () => {
     expect([1, 2, 3, 8, 18, 64].map(defaultThreads)).toEqual([1, 1, 1, 6, 16, 16])
   })
 
-  it('reads --threads, --only and --keep, and refuses what it does not know', () => {
-    expect(parseArgs([], 10)).toEqual({ threads: 8, only: null, keep: null })
-    expect(parseArgs(['--threads', '4', '--only', 'duct', '--keep', '/x/y'], 10)).toEqual({ threads: 4, only: 'duct', keep: '/x/y' })
+  it('reads --threads, --only, --keep, --image and --shm, and refuses what it does not know', () => {
+    expect(parseArgs([], 10)).toEqual({ threads: 8, only: null, keep: null, image: null, shm: null })
+    expect(parseArgs(['--threads', '4', '--only', 'duct', '--keep', '/x/y'], 10)).toEqual({ threads: 4, only: 'duct', keep: '/x/y', image: null, shm: null })
+    const image = 'localhost:5000/tunel-engine@sha256:' + 'a'.repeat(64)
+    expect(parseArgs(['--image', image, '--shm', '1g'], 10)).toMatchObject({ image, shm: '1g' })
     expect(() => parseArgs(['--threads', '0'])).toThrow('whole number')
     expect(() => parseArgs(['--only', 'wing'])).toThrow('cube, ground, duct')
     expect(() => parseArgs(['--keep'])).toThrow('needs a value')
+    expect(() => parseArgs(['--shm', 'lots'])).toThrow('--shm takes')
+    expect(() => parseArgs(['--shm', '1g'])).toThrow('--shm is for a run with --image')
     expect(() => parseArgs(['--fast'])).toThrow('Unknown argument')
+  })
+})
+
+describe('a run in the image', () => {
+  const spec = {
+    runtime: 'docker',
+    image: 'localhost:5000/tunel-engine@sha256:' + 'b'.repeat(64),
+    name: 'tunel-real-solve-1',
+    user: { uid: 1000, gid: 1000 },
+    mounts: [
+      { path: '/src/tunel', mode: 'ro' as const },
+      { path: '/scratch/run', mode: 'rw' as const }
+    ],
+    env: { PYTHONPATH: '/src/tunel/engine/src', HOME: '/scratch/run/home' },
+    workdir: '/src/tunel',
+    shm: null,
+    command: ['/opt/venv/bin/python', '-m', 'tunel_kernel', 'ping']
+  }
+
+  it('runs it as MOLDA does: as the person, with no network, each folder at its own path, never pulling', () => {
+    expect(containerRun(spec)).toEqual([
+      'docker', 'run', '--rm', '-i', '--init', '--pull', 'never', '--name', 'tunel-real-solve-1', '--user', '1000:1000',
+      '--network', 'none', '--security-opt', 'label=disable',
+      '-v', '/src/tunel:/src/tunel:ro', '-v', '/scratch/run:/scratch/run:rw',
+      '-e', 'HOME=/scratch/run/home', '-e', 'PYTHONPATH=/src/tunel/engine/src',
+      '--workdir', '/src/tunel', spec.image, '/opt/venv/bin/python', '-m', 'tunel_kernel', 'ping'
+    ])
+  })
+
+  it('keeps the user with Podman, and gives shared memory where it is asked for', () => {
+    const args = containerRun({ ...spec, runtime: 'podman', shm: '1g' })
+    expect(args.slice(0, 2)).toEqual(['podman', 'run'])
+    expect(args).toContain('--userns=keep-id')
+    expect(args).not.toContain('--user')
+    expect(args.join(' ')).toContain('--shm-size 1g')
   })
 })

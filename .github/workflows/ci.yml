@@ -21,9 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -34,18 +34,22 @@ jobs:
       - run: pnpm run pack
 
   # The tests marked for the real gmsh or OpenFOAM are left out. uv's cache is kept for as long as the lock is the same.
+  # Then the engine's image is built, and not pushed, when what it is made from has changed.
   engine:
     name: Engine
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     env:
       UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request's merge and the base branch's last commit, its first parent.
+          fetch-depth: 2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.UV_CACHE_DIR }}
           key: uv-${{ runner.os }}-${{ hashFiles('engine/uv.lock') }}
@@ -53,3 +57,17 @@ jobs:
         working-directory: engine
       - run: uv run --no-sync pytest -q -m "not gmsh and not openfoam"
         working-directory: engine
+      # On a pull request only when the Containerfile, what it copies or the lock differs from the base branch; by hand
+      # always. The image is asked what it finds as a user with no name and no network, as MOLDA runs it. It is pushed only
+      # by image.yml, run by hand.
+      - name: The engine's image, built and not pushed
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- engine/Containerfile engine/image engine/pyproject.toml engine/uv.lock; then
+            echo "What the image is made from is as on the base branch: it is not built."
+            exit 0
+          fi
+          docker build -f engine/Containerfile --build-arg LOCK_SHA256="$(sha256sum engine/uv.lock | cut -d' ' -f1)" -t tunel-engine:ci .
+          docker image inspect tunel-engine:ci --format 'Built: {{.Size}} bytes, lock {{index .Config.Labels "me.luisg.molda.lock"}}'
+          said="$(docker run --rm --user 4321:4321 --network none -v "$PWD:$PWD:ro" -e HOME=/tmp -e PYTHONPATH="$PWD/engine/src" -w "$PWD" tunel-engine:ci /opt/venv/bin/python -m tunel_kernel versions)"
+          echo "$said"
+          echo "$said" | grep -q '"usable": *true' && echo "$said" | grep -q '"gmsh": *"4\.'

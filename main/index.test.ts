@@ -36,8 +36,8 @@ describe('the manifest', () => {
     expect(manifest).toStrictEqual({
       id: 'tunel',
       name: 'tunel',
-      version: '0.1.0',
-      sdk: '^1.1.0',
+      version: '0.2.0',
+      sdk: '^1.2.0',
       description: 'Flow studies of torno parts in a wind tunnel on this computer: the drag, the lift and the pressure on the skin, solved with OpenFOAM',
       icon: { light: 'icons/tunel.svg' },
       items: [{ kind: 'flow', name: 'Flow study' }],
@@ -45,9 +45,19 @@ describe('the manifest', () => {
       main: 'dist/main.js',
       ui: 'dist/ui.js',
       panels: [{ id: 'result', kind: 'flow', name: 'Result' }],
-      skill: 'skill'
+      skill: 'skill',
+      // The image's digest is written by a release, from what the image workflow printed.
+      container: { image: 'ghcr.io/luisg0nc/tunel-engine', digests: { 'linux/amd64': manifest.container.digests['linux/amd64'] }, megabytes: 650 }
     })
     expect(SDK_VERSION).toMatch(/^1\./)
+  })
+
+  // gmsh has no wheel for Linux on arm64, so there is no image for it; MPI fits in a container's own shared memory.
+  it('offers its image for amd64 alone, by digest, with no network and no more shared memory', () => {
+    expect(manifest.container.digests['linux/amd64']).toMatch(/^sha256:[0-9a-f]{64}$/)
+    expect(Object.keys(manifest.container.digests)).toEqual(['linux/amd64'])
+    expect(manifest.container).not.toHaveProperty('network')
+    expect(manifest.container).not.toHaveProperty('shm')
   })
 
   // The logo rules of docs/toolkits.md: a regular `.svg` file under 64 KB that starts as an SVG, with `xmlns` and a
@@ -202,6 +212,28 @@ describe('activate', () => {
     sync.mockRejectedValueOnce(new Error('no network'))
     await expect(actions.get(MAKE)!(() => {}, new AbortController().signal)).rejects.toThrow('no network')
     expect((await check())[1]).toMatchObject({ fix: "tunel's Python environment could not be made: no network" })
+  })
+
+  it('in a container, asks for Docker and the image in place of uv, and gets the image with the same action', async () => {
+    const { host, uv, environment, actions, sync, check } = fakeHost()
+    Object.assign(host.engine, {
+      where: () => 'container',
+      runtime: async () => ({ found: true, kind: 'docker', version: '29.8.1', usable: true })
+    })
+    environment.mockResolvedValue({
+      made: false,
+      current: false,
+      dir: '/nowhere',
+      problem: 'The image is not here yet: press Get the image.',
+      image: { ref: `ghcr.io/luisg0nc/tunel-engine@sha256:${'0'.repeat(64)}`, megabytes: 700 }
+    } as never)
+    activate(host)
+    const checks = await check()
+    expect(checks.map((one) => one.id)).toEqual(['container', 'image', 'environment', 'environment-current', 'gmsh', 'solver'])
+    expect(checks[1]).toMatchObject({ ok: false, setup: true, action: { id: MAKE, label: 'Get the image, about 700 MB' } })
+    expect(uv).not.toHaveBeenCalled()
+    await actions.get(MAKE)!(() => {}, new AbortController().signal)
+    expect(sync).toHaveBeenCalledWith({ project: 'engine' }, expect.any(Function), expect.any(AbortSignal))
   })
 
   it('is ready on the stand-in, with no uv and no environment', async () => {

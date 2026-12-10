@@ -1,7 +1,7 @@
 // tunel's main side: flow studies of torno parts. It takes torno's published API, registers its areas, and what it
 // needs on this computer. Its engine is the Python package in `engine/`, spoken to by `engine.ts`.
 
-import type { MainHost } from '@molda/sdk'
+import { containerChecks, type MainHost } from '@molda/sdk'
 import { clearCases } from './cases'
 import { registerChecks } from './checks'
 import type { TunelCtx } from './context'
@@ -50,14 +50,16 @@ export function activate(host: MainHost): void {
   let failed: string | undefined
   const probe = (): AbortSignal => AbortSignal.any([left, AbortSignal.timeout(PROBE_MS)])
 
-  const deps = async (): Promise<ReadyDeps> => ({
+  const deps = async (): Promise<ReadyDeps> => {
+    const engine = { ping: () => kept(ctx.engine.ping(probe())), versions: () => kept(ctx.engine.versions(probe())), failed }
     // The stand-in needs no uv and no environment.
-    uv: stand ? { found: true, version: 'a stand-in' } : await host.engine.uv(),
-    environment: stand ? { made: true, current: true } : await host.engine.environment(),
-    ping: () => kept(ctx.engine.ping(probe())),
-    versions: () => kept(ctx.engine.versions(probe())),
-    failed
-  })
+    if (stand) return { ...engine, uv: { found: true, version: 'a stand-in' }, environment: { made: true, current: true } }
+    // In a container (asked each time: the person may change it while tunel runs), Docker or Podman and the image are
+    // asked about, and the action that makes the environment gets the image: `host.engine.sync` pulls it there.
+    const container = await containerChecks(host, { imageAction: MAKE })
+    if (container.length > 0) return { ...engine, container, uv: { found: false }, environment: { made: false, current: false } }
+    return { ...engine, uv: await host.engine.uv(), environment: await host.engine.environment() }
+  }
 
   host.readiness.register(async () => checkReady(await deps()), { optional: OPTIONAL })
 
