@@ -48,7 +48,7 @@ const ended = (e: unknown, signal: AbortSignal, step: string): BuildAnswer =>
 const said = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /** The text of the item's flow.json, at most a byte more than is read of one; null for no such file. */
-async function flowText(item: ItemInfo): Promise<string | null> {
+export async function flowText(item: ItemInfo): Promise<string | null> {
   const path = join(item.dir, FLOW_FILE)
   try {
     // A pipe by that name would never end.
@@ -456,6 +456,8 @@ export function flowKind(ctx: TunelCtx): KindDef {
     atOnce: 1,
     reads: async (item, { project }) => {
       const text = await flowText(item)
+      // The host asks again after each change of the file: an open Study panel reads it again (`studyEdit.ts`).
+      ctx.host.ui.send('flowChanged', { project: project.id, item: item.id })
       const { flow } = readFlow(text)
       const items = flow?.items ?? itemsNamed(text)
       if (items.length === 0) return { items: [] }

@@ -75,7 +75,7 @@ pnpm test          # the unit tests, against a stand-in engine
 pnpm run pack      # builds dist/ and writes tunel-<version>.tgz
 ```
 
-`pnpm install` takes `@molda/sdk` from the `sdk-v1.2.0` release of [MOLDA](https://github.com/luisg0nc/molda), at the
+`pnpm install` takes `@molda/sdk` from the `sdk-v1.3.0` release of [MOLDA](https://github.com/luisg0nc/molda), at the
 address `package.json` names. The `@molda` name on npm belongs to someone else, so never install `@molda/sdk` from
 the npm registry.
 

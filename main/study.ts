@@ -104,6 +104,9 @@ function unitOf(value: unknown): Vec3 | null {
   return scaled.map((n) => n / length + 0) as Vec3
 }
 
+/** The bytes of `text` as UTF-8: with no Node in it, since the panel reads a study with this same code. */
+const bytesOf = (text: string): number => new TextEncoder().encode(text).length
+
 function parsed(text: string): { value: unknown } | { why: string } {
   try {
     return { value: JSON.parse(text.replace(/^﻿/, '')) }
@@ -114,7 +117,7 @@ function parsed(text: string): { value: unknown } | { why: string } {
 
 /** The ids a flow.json names, whatever else is wrong with it: those that are ids, once each, the first 16. */
 export function itemsNamed(text: string | null): string[] {
-  if (text === null || Buffer.byteLength(text) > FLOW_MAX_BYTES) return []
+  if (text === null || bytesOf(text) > FLOW_MAX_BYTES) return []
   const read = parsed(text)
   const items = 'value' in read && isObject(read.value) ? read.value.items : undefined
   if (!Array.isArray(items)) return []
@@ -424,7 +427,7 @@ export function readFlow(text: string | null): { flow: Flow | null; problems: Bu
   const none = (message: string): { flow: null; problems: BuildProblem[] } => ({ flow: null, problems: [{ code: 'study', severity: 'error', message }] })
 
   if (text === null) return none(`${FLOW_FILE} is missing.`)
-  if (Buffer.byteLength(text) > FLOW_MAX_BYTES) return none(`${FLOW_FILE} is over ${FLOW_MAX_BYTES / 1024} KiB, so it is not read.`)
+  if (bytesOf(text) > FLOW_MAX_BYTES) return none(`${FLOW_FILE} is over ${FLOW_MAX_BYTES / 1024} KiB, so it is not read.`)
   const read = parsed(text)
   if ('why' in read) return none(`${FLOW_FILE} is not JSON: ${read.why}`)
   const file = read.value

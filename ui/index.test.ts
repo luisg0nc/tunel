@@ -23,9 +23,9 @@ function registered() {
 }
 
 describe("tunel's window", () => {
-  it('has the result panel, the layer of the flow and of the cut, and the three tools of the cut for a study', () => {
+  it('has the result and study panels, the layer of the flow and of the cut, and the three tools of the cut for a study', () => {
     const { panels, layers, tools } = registered()
-    expect(panels).toEqual(['flow/result'])
+    expect(panels).toEqual(['flow/result', 'flow/study'])
     expect(layers).toEqual(['flow', 'flow'])
     expect(tools.map(({ kind, tool }) => [kind, tool.id])).toEqual([['flow', 'cut'], ['flow', 'cut-axis'], ['flow', 'cut-value']])
   })
