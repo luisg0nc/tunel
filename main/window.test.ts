@@ -126,6 +126,7 @@ describe('a move', () => {
     await kind.reads!(r.study, { project: r.project } as never)
     r.frames.body = { position: [5, 0, 0], rotation: [0, 0, 0] }
     await kind.reads!(r.study, { project: r.project } as never)
-    expect(r.sent).toEqual([['moved', { project: 'p1', item: 's1' }]])
+    // Each look also tells an open Study panel to read the file again (`studyEdit.ts`).
+    expect(r.sent.filter(([event]) => event === 'moved')).toEqual([['moved', { project: 'p1', item: 's1' }]])
   })
 })

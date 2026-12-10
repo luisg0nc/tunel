@@ -236,7 +236,7 @@ describe('reads, creating and describing a through study', () => {
     expect(await kind.reads!(r.study, { project: r.project } as never)).toEqual({ items: ['manifold'], placedWith: 'manifold', onChange: 'build' })
     r.write({ ...THROUGH, mesh: 'normal' })
     expect(await kind.reads!(r.study, { project: r.project } as never)).toMatchObject({ onChange: 'wait' })
-    expect(r.sent).toEqual([])
+    expect(r.sent.filter(([event]) => event === 'moved')).toEqual([])
     expect(r.requested).toEqual([])
   })
 

@@ -44,7 +44,10 @@ describe('the manifest', () => {
       dependsOn: ['torno'],
       main: 'dist/main.js',
       ui: 'dist/ui.js',
-      panels: [{ id: 'result', kind: 'flow', name: 'Result' }],
+      panels: [
+        { id: 'result', kind: 'flow', name: 'Result' },
+        { id: 'study', kind: 'flow', name: 'Study' }
+      ],
       skill: 'skill',
       // The image's digest is written by a release, from what the image workflow printed.
       container: { image: 'ghcr.io/luisg0nc/tunel-engine', digests: { 'linux/amd64': manifest.container.digests['linux/amd64'] }, megabytes: 634 }
@@ -164,7 +167,7 @@ describe('activate', () => {
     expect(kinds).toEqual(['flow'])
     expect(checks).toEqual(['drag-under', 'downforce-at-least', 'lift-at-least', 'cd-under', 'pressure-drop-under', 'flow-at-least'])
     expect(tools).toEqual(['result', 'studies', 'rebuild'])
-    expect(handled.sort()).toEqual(['probe', 'rebuild', 'skinBox', 'study'])
+    expect(handled.sort()).toEqual(['flowFile', 'flowWrite', 'probe', 'rebuild', 'skinBox', 'study'])
     expect(contributed).toHaveLength(1)
   })
 

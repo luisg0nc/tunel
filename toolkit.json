@@ -9,7 +9,10 @@
   "dependsOn": ["torno"],
   "main": "dist/main.js",
   "ui": "dist/ui.js",
-  "panels": [{ "id": "result", "kind": "flow", "name": "Result" }],
+  "panels": [
+    { "id": "result", "kind": "flow", "name": "Result" },
+    { "id": "study", "kind": "flow", "name": "Study" }
+  ],
   "skill": "skill",
   "container": {
     "image": "ghcr.io/luisg0nc/tunel-engine",

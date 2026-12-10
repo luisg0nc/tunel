@@ -156,7 +156,7 @@ describe('reading, making and dating a study through several parts', () => {
     expect(await kind.reads!(r.study, { project: r.project } as never)).toEqual({ items: ['manifold', 'pipe'], placedWith: 'manifold', onChange: 'build' })
     r.frames.pipe = { position: [210, 0, 0], rotation: [0, 0, 0] }
     await kind.reads!(r.study, { project: r.project } as never)
-    expect(r.sent).toEqual([['moved', { project: 'p1', item: 's1' }]])
+    expect(r.sent.filter(([event]) => event === 'moved')).toEqual([['moved', { project: 'p1', item: 's1' }]])
   })
 
   it('builds a quick study again when a part moves against another, and not when all move together', async () => {

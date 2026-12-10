@@ -10,8 +10,11 @@ import type { BuildAnswer, BuildContext, BuildRecord, BuildState, Frame, ItemInf
 import type { TunelCtx } from './context'
 import { engineOf } from './engine'
 import { flowKind } from './kind'
+import { THROUGH } from './testFlows'
 import { testEngine } from './testEngine'
 import type { FaceGeometry, TornoApi } from './torno'
+
+export { FLOW, THROUGH } from './testFlows'
 
 const FAKE = fileURLToPath(new URL('../test/fake-engine.mjs', import.meta.url))
 
@@ -81,19 +84,6 @@ export function tornoStand(root: string): TornoStand {
     }
   }
   return stand
-}
-
-/** The study as the spec has it: two parts in a wind of 100 km/h on a road. */
-export const FLOW = {
-  format: 1,
-  type: 'outside',
-  items: ['body', 'wing'],
-  wind: { speed_ms: 27.8, ahead: [1, 0, 0], yaw_deg: 0, pitch_deg: 0 },
-  ground: { at: 'lowest', moving: true },
-  air: { density: 1.225, viscosity: 1.5e-5 },
-  mesh: 'quick',
-  reference: { area_mm2: null, length_mm: null },
-  note: '100 km/h, track ride height'
 }
 
 export interface Built {
@@ -245,22 +235,6 @@ export function rig(): Rig {
   return one
 }
 
-/** A through study of the part `manifold`, whose body `air` is the air: one inlet and two outlets, on its faces 1, 4 and 5. */
-export const THROUGH = {
-  format: 1,
-  type: 'through',
-  items: ['manifold'],
-  body: 'air',
-  of_build: 12,
-  inlets: [{ name: 'in', faces: ['manifold/air/F1'], speed_ms: 6 }],
-  outlets: [
-    { name: 'left', faces: ['manifold/air/F4'], pressure_pa: 0 },
-    { name: 'right', faces: ['manifold/air/F5'], pressure_pa: 0 }
-  ],
-  air: { density: 1.225, viscosity: 1.5e-5 },
-  mesh: 'quick',
-  note: ''
-}
 
 /** A through study of two parts, `manifold` and `pipe`, whose air bodies meet: in at the manifold's face 1, out at the pipe's face 2. */
 export const PARTS = {
