@@ -47,7 +47,7 @@ describe('the manifest', () => {
       panels: [{ id: 'result', kind: 'flow', name: 'Result' }],
       skill: 'skill',
       // The image's digest is written by a release, from what the image workflow printed.
-      container: { image: 'ghcr.io/luisg0nc/tunel-engine', digests: { 'linux/amd64': manifest.container.digests['linux/amd64'] }, megabytes: 650 }
+      container: { image: 'ghcr.io/luisg0nc/tunel-engine', digests: { 'linux/amd64': manifest.container.digests['linux/amd64'] }, megabytes: 634 }
     })
     expect(SDK_VERSION).toMatch(/^1\./)
   })

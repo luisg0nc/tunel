@@ -323,7 +323,7 @@ If you have Docker or Podman, MOLDA can run tunel's engine in tunel's own image 
 optional, and only for Linux on x86-64: there is no image for ARM, since gmsh has no package for Linux on ARM.
 
 1. In the Toolkits room, under tunel, choose "In a container". The line under it names Docker or Podman and the size.
-2. Press "Get the image, about 650 MB". The image takes about 2 GB on disk.
+2. Press "Get the image, about 634 MB". The image takes about 2 GB on disk.
 3. When the checks read "Ready", build as usual.
 
 The image holds ESI's OpenFOAM v2512, taken from ESI's own `openfoam-default` image, the libraries gmsh needs, and the

@@ -34,7 +34,7 @@ OpenFOAM is a program of its own. You install it, or you let MOLDA run tunel's e
 
 On Linux with an x86-64 processor, MOLDA 1.2 or later can run tunel's engine in a container instead, with Docker or
 Podman. Then you need neither OpenFOAM nor uv. In the Toolkits room, choose "In a container" under tunel and press "Get
-the image". The image is about 650 MB to download and takes about 2 GB on disk. It holds ESI's OpenFOAM v2512 (it starts
+the image". The image is about 634 MB to download and takes about 2 GB on disk. It holds ESI's OpenFOAM v2512 (it starts
 from ESI's own `openfoam-default` image), the libraries gmsh needs and the engine's Python environment, gmsh 4.15.2
 among it. It holds none of tunel's code: MOLDA runs the engine from the toolkit's folder, as it does on your computer.
 In the container the engine runs as you, with no network.
