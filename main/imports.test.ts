@@ -11,7 +11,7 @@ const SOURCE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
 const SKIPPED = new Set(['node_modules', 'dist', 'engine'])
 const PACKAGES = /^(?:@molda\/sdk|zod|three)(?:\/.*)?$|^node:/
 const TOOLS: Array<[RegExp, RegExp]> = [
-  [/(?:\.test\.ts|^vitest\.config\.ts)$/, /^vitest(?:\/.*)?$/],
+  [/(?:\.test\.(?:ts|mjs)|^vitest\.config\.ts)$/, /^vitest(?:\/.*)?$/],
   [/^build\.mjs$/, /^esbuild$/],
   // The check by hand against the real engine, which bundles `main/engine.ts` for Node to read.
   [/^test\/real-solve\.mjs$/, /^esbuild$/]
@@ -54,6 +54,7 @@ describe('the guard', () => {
 
   test("takes a tool only in the files it runs", () => {
     expect(outside('main/a.test.ts', sample('vitest'))).toEqual([])
+    expect(outside('test/site.test.mjs', sample('vitest'))).toEqual([])
     expect(outside('build.mjs', sample('esbuild'))).toEqual([])
     expect(outside('main/a.ts', sample('vitest'))).toEqual(['main/a.ts: vitest'])
   })

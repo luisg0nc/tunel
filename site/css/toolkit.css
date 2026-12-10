@@ -1,0 +1,75 @@
+/* tunel's own: its colour, and the drawings of its pieces. Its line is the streamline. The rest of the page is the
+   bench (css/bench.css), the same on each toolkit's site. */
+
+:root { --tk: #1F5F8B; --tk-deep: #174A6D; --ramp: linear-gradient(90deg, #1F5F8B, #8DB7D3 35%, #EDE8DA 60%, #EBA540 80%, #C9472A); }
+@media (prefers-color-scheme: dark) { :root { --tk-deep: #164462; --ramp: linear-gradient(90deg, #2C6C98, #7FA8C4 35%, #CFCABD 60%, #D99A3E 80%, #C2492E); } }
+
+/* The tunnel's window: the air in white over the toolkit's colour. */
+.window .lines path { fill: none; stroke: #FFFFFF; stroke-opacity: .78; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.window .lines .under { stroke-opacity: .5; }
+.window .car { fill: #FFFFFF; }
+.window .force { fill: #FFFFFF; fill-opacity: .9; }
+.window .wind { fill: #FFFFFF; }
+.window .belt { fill: rgba(255, 255, 255, .14); }
+.window .ticks { fill: none; stroke: rgba(255, 255, 255, .38); stroke-width: 2; }
+.window .road { transition: opacity .3s; }
+.window .puffs circle { fill: #FFFFFF; }
+.core.free .road { opacity: 0; }
+/* While the air moves, the lines step back and the puffs carry the wind. */
+.motion .core.on .window .lines path { stroke-opacity: .4; }
+.motion .core.on .window .lines .under { stroke-opacity: .28; }
+.motion .core.moving.on .ticks { animation: belt .5s linear infinite; }
+
+/* The torno part. */
+.art .shadow { fill: var(--sunk); }
+.art .f-top { fill: var(--raised); stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
+.art .f-front { fill: var(--sunk); stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
+.art .f-side { fill: var(--surface); stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
+
+/* Wind. */
+.dial-face { fill: var(--sunk); }
+.dial-ticks { fill: none; stroke: var(--ink-2); stroke-width: 2; stroke-linecap: round; }
+.needle { transform-box: view-box; transform-origin: 100px 104px; transform: rotate(var(--yaw, 0deg)); transition: transform .5s cubic-bezier(.3, 1.4, .5, 1); }
+.needle path { fill: var(--ink); }
+.hub { fill: var(--steel); }
+.dial-label { fill: var(--muted); font: 600 12px var(--font-ui); }
+.belt-bed { fill: var(--sunk); }
+.belt-teeth { fill: none; stroke: var(--line-2); stroke-width: 3; }
+.belt-art { border-radius: 12px; overflow: hidden; }
+.motion .piece.on [data-ground="0"] ~ .belt-art .belt-teeth, .motion .piece.on [data-ground="1"] ~ .belt-art .belt-teeth { animation: none; }
+
+/* Views: pressure, friction or flow lines, one at a time. */
+.cube .v { display: none; }
+.views-0 .v-pressure, .views-1 .v-friction, .views-2 .v-lines { display: inline; }
+.cube .probe { display: none; }
+.views-0 .probe { display: inline; }
+.probe circle { fill: var(--ink); }
+.probe path { stroke: var(--ink); stroke-width: 1.5; }
+.probe rect { fill: var(--ink); }
+.probe text { fill: var(--ground); font: 600 12px var(--font-ui); }
+.grey-top { fill: var(--raised); stroke: var(--ink); stroke-width: 1.2; }
+.grey-front { fill: var(--sunk); stroke: var(--ink); stroke-width: 1.2; }
+.grey-side { fill: var(--surface); stroke: var(--ink); stroke-width: 1.2; }
+.cube .flow path { fill: none; stroke: var(--ink); stroke-width: 1.4; stroke-linecap: round; stroke-dasharray: 10 6; }
+.motion .piece.on .cube .flow path { animation: run 1.4s linear infinite reverse; }
+.wind-in { fill: var(--ink); }
+.views-1 .ramp i { background: linear-gradient(90deg, #E6E8E4, #9DB0BC 55%, #3A4A54); }
+.views-2 .ramp { visibility: hidden; }
+@media (prefers-color-scheme: dark) { .cube .v-pressure, .cube .v-friction { filter: brightness(.9) saturate(.92); } }
+
+/* Through a part: the air's body in the toolkit's colour. */
+.tee .duct { fill: var(--tk); }
+.through-flow path { fill: none; stroke: #FFFFFF; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 3 9; }
+.motion .piece.on .through-flow path { animation: run 1.1s linear infinite; }
+.t-label { fill: var(--ink); font: 600 13px var(--font-ui); }
+
+/* Read against the books: two bars a row, what tunel read and what the books say. */
+.against-h { margin: 14px 0 4px; font: 700 17px/1.1 var(--font-name); }
+.against { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.against th { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); text-align: left; font-weight: 600; width: 34%; }
+.against td { padding: 6px 0 6px 6px; border-top: 1px solid var(--line); color: var(--ink-2); font-family: var(--font-mono); font-size: 12.5px; vertical-align: top; }
+.bar { display: block; height: 8px; margin: 4px 0 4px; border-radius: 8px; background: var(--sunk); overflow: hidden; }
+.bar i { display: block; height: 100%; width: calc(var(--v) / var(--of) * 100%); border-radius: 8px; background: var(--tk); }
+.bar.book i { background: var(--steel); }
+.motion .piece.on .bar i { animation: grow .9s cubic-bezier(.2, .8, .3, 1) both; }
+@keyframes grow { from { width: 0; } }
