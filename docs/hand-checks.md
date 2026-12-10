@@ -1,7 +1,8 @@
 # Hand checks
 
 What no test or CI job can do, because it needs a real install of OpenFOAM. Run it once on a computer that has one,
-after a change to the engine or to how the toolkit speaks to it. Nothing here is run by `pnpm test`.
+after a change to the engine or to how the toolkit speaks to it. Nothing here is run by `pnpm test`. The engine's image
+has a real install too: section 6 runs the same checks in it.
 
 You need ESI's OpenFOAM, v2406 or newer (the engine's code was written against v2606 and has run on v2512), which the engine finds by
 itself or by `TUNEL_OPENFOAM`, and uv. Use a folder under the system's temporary folder for uv's cache, so that nothing
@@ -142,10 +143,43 @@ What the run confirmed of the list that follows (it was a list of guesses from E
 - A mesh that kept the wrong air (a point put inside a part by hand) fails as `mesh`, in plain words.
 - A pressure-driven case converges, with plain SIMPLE and the pressure relaxed. It diverged under SIMPLEC.
 
-## 6. Still not confirmed
+## 6. In the engine's image
+
+Build the image from the repository's root, as the README says, and give it a name:
+
+```sh
+docker build -f engine/Containerfile --build-arg LOCK_SHA256="$(sha256sum engine/uv.lock | cut -d' ' -f1)" -t tunel-engine:dev .
+```
+
+Then run the real solves in it, from the toolkit's folder. No `UV_PROJECT_ENVIRONMENT` is needed:
+
+```sh
+node test/real-solve.mjs --image tunel-engine:dev [--threads <n>] [--only cube|ground|duct] [--keep <dir>]
+```
+
+Each engine runs as MOLDA runs it: in a container of its own, as you, with no network, the toolkit's folder read-only and
+the work folders at their own paths. `TUNEL_RUNTIME=podman` uses Podman. `--shm <size>` gives the container more shared
+memory, which tunel has not needed.
+
+Confirmed, with the image built from this repository (1,994 MB on disk, 649 MB to download):
+
+- `versions`, as a user with no name in the image and no network: gmsh 4.15.2, ESI v2512 found and usable, MPI there.
+- `node test/real-solve.mjs --image tunel-engine:dev --threads 8 --only cube` ended with exit 0, all its holds passed:
+  nearly settled (drag moved 1.36 percent), Cd 1.207, Cl 0.003, Cs 0.000, drag 2.96 N, 475,174 cells, 3.8 min on 8 cores.
+- Open MPI needs no more shared memory than Docker's default 64 MB. The solve on 8 cores used under 1 MB of `/dev/shm`.
+  A test of 32 processes, each sending 256 KB to every other, peaked at 7.3 MB and ended well. So `toolkit.json` asks for
+  no `shm`.
+- Through MOLDA, on a real Docker: the room's choice and checks, a pull, a quick study of a 20 mm cube built in the
+  container (nearly settled, drag 0.301 N, 456,759 cells, 6.3 min on 8 cores), its files owned by you, a cancel, a quit
+  and a project's close, none of which left a container behind, a crash's container removed at the next start, and an
+  image made from another `uv.lock` that runs nothing.
+
+## 7. Still not confirmed
 
 - Any mesh but `quick`.
 - An install other than ESI v2512.
+- The image with Podman, with rootless Docker, and in MOLDA's AppImage with a Docker that runs as root.
+- An image for ARM: there is none, since gmsh 4.15.2 has no wheel for Linux on ARM.
 - checkMesh's `***` lines for negative volumes: no run made a bad mesh.
 - A kept point (`locationInMesh`) outside the box altogether.
 - Everything "by eye" in the window (4 above): the View switches, the Cut plane, the probe, the arrows, "Out of date",
