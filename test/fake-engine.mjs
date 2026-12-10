@@ -16,7 +16,7 @@
 // Switches:
 //   FAKE_TUNEL_LOG=<file>      each run adds one line: {"argv": [...], "pid": n}, with "job" for a solve
 //   FAKE_TUNEL_DELAY_MS=<ms>   how long a solve takes, in its `solve` stage
-//   FAKE_TUNEL_FAIL=surface_open|overlap|mesh|diverged|timeout|no_solver|mach|crash|cancelled   a solve ends in that failure
+//   FAKE_TUNEL_FAIL=surface_open|overlap|apart|mesh|diverged|timeout|no_solver|mach|crash|cancelled   a solve ends in that failure
 //   FAKE_TUNEL_NULLS=1         a result with no wall layers: `mesh.layers_share` and `mesh.yplus` are null
 //   FAKE_TUNEL_HANG=solve      a solve never leaves its `solve` stage, until its process is ended or its input closes
 //   FAKE_TUNEL_VERSIONS=no-gmsh|no-solver|foundation|old|no-mpi   what `versions` finds
@@ -34,7 +34,9 @@
 // where it gives a pressure; what comes in is shared equally among the outlets that give a pressure, the flow of an outlet
 // that gives one being what it gives. An inlet's static pressure is 60 Pa less its dynamic pressure where it gives a
 // total one; an outlet's is what it gives, or 0. drop_pa = the inlets' flow-weighted total pressure less the outlets'.
-// The result has the same eight files, the skin's colours standing for pressure in pascals.
+// The result has the same eight files, the skin's colours standing for pressure in pascals. A through job of several
+// parts (1 to 4 items) is joined: its skin is one node, the first item's, and its result says `meets` for each item and
+// the next: 100 mm2, all the inlets' flow from the first into the second, 30 Pa static and 35 Pa total.
 
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -67,6 +69,11 @@ const MOVED = { settled: 0.004, nearly: 0.03, 'not settled': 0.08 }
 const FAILURES = {
   surface_open: (job) => ({ code: 'surface_open', at: 'surface', message: `The surface of ${job.items[0].id} is not closed.` }),
   overlap: (job) => ({ code: 'overlap', at: 'surface', message: `${job.items[0].id} and ${job.items.at(-1).id} overlap.` }),
+  apart: (job) => ({
+    code: 'apart',
+    at: 'surface',
+    message: `${job.items[0].id} and ${job.items.at(-1).id} do not touch: their air is 3 mm apart. Move one in the Assembly so that the two meet at a face.`
+  }),
   no_solver: () => ({ code: 'no_solver', at: 'surface', message: 'No OpenFOAM was found.' }),
   openings: () => ({ code: 'openings', at: 'surface', message: 'The inlet "in" names a face that is not on the body.' }),
   inside: () => ({ code: 'inside', at: 'mesh', message: 'No point inside the air was found.' }),
@@ -198,7 +205,10 @@ function throughResultOf(job) {
     reynolds: env.FAKE_TUNEL_REYNOLDS ? Number(env.FAKE_TUNEL_REYNOLDS) : Math.round((fastest * 0.3) / job.air.viscosity),
     ramp: RAMP,
     seconds: { surface: 1, mesh: 1, solve: 1 },
-    versions: { solver: SOLVER.version, gmsh: GMSH }
+    versions: { solver: SOLVER.version, gmsh: GMSH },
+    ...(job.items.length > 1
+      ? { meets: job.items.slice(1).map((b, i) => ({ a: job.items[i].id, b: b.id, area_mm2: 100, flow_m3s: round(into), pressure_pa: 30, total_pa: 35 })) }
+      : {})
   }
 }
 
@@ -212,8 +222,9 @@ async function solve(job, out) {
   // The job is held to the protocol: a thing's way that is no unit vector is the engine's `job` refusal.
   const through = job.type === 'through'
   const ahead = job.wind?.ahead
-  if (through ? !Array.isArray(job.openings) || job.openings.length < 2 || job.items?.length !== 1 : !Array.isArray(ahead) || ahead.length !== 3 || Math.abs(Math.hypot(...ahead) - 1) > 1e-6) {
-    send({ ok: false, code: 'job', at: 'job', message: through ? 'A through job has one item and its openings.' : 'wind.ahead must be a unit vector.' })
+  const parts = job.items?.length ?? 0
+  if (through ? !Array.isArray(job.openings) || job.openings.length < 2 || parts < 1 || parts > 4 : !Array.isArray(ahead) || ahead.length !== 3 || Math.abs(Math.hypot(...ahead) - 1) > 1e-6) {
+    send({ ok: false, code: 'job', at: 'job', message: through ? 'A through job has 1 to 4 items and its openings.' : 'wind.ahead must be a unit vector.' })
     process.exitCode = 1
     return
   }
@@ -228,7 +239,7 @@ async function solve(job, out) {
   mkdirSync(made, { recursive: true })
   writeFileSync(join(made, 'controlDict'), 'stand-in\n')
   stage('surface', 'Reading the surfaces', 0.05)
-  if (asked && FAILURES[asked] && ['surface_open', 'overlap', 'no_solver', 'mach'].includes(asked)) return fail()
+  if (asked && FAILURES[asked] && ['surface_open', 'overlap', 'apart', 'no_solver', 'mach'].includes(asked)) return fail()
   stage('mesh', 'Meshing', 0.3)
   if (asked === 'mesh') return fail()
   stage('start', 'Starting from potential flow', 0.35)
@@ -239,7 +250,8 @@ async function solve(job, out) {
   if (asked) return fail()
   stage('read', 'Reading the results', 1)
   rmSync(made, { recursive: true, force: true })
-  const ids = job.items.map(({ id }) => id)
+  // The air through several parts is one body, the first item's.
+  const ids = through ? [job.items[0].id] : job.items.map(({ id }) => id)
   writeFileSync(join(out, 'flow.glb'), skin(ids))
   if (env.FAKE_TUNEL_SLICE !== '1') {
     const files = {

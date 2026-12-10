@@ -247,9 +247,8 @@ describe('reads, creating and describing a through study', () => {
     expect(flow).toMatchObject({ type: 'through', items: ['manifold'], body: 'air', of_build: 12 })
   })
 
-  it('refuses a through study of two parts, and of a part that is not torno', async () => {
+  it('refuses a through study of a part that is not torno', async () => {
     const make = (items: string[]) => Promise.resolve().then(() => kind.create!(r.study, { project: r.project, input: { items, type: 'through' } } as never))
-    await expect(make(['manifold', 'body'])).rejects.toThrow('A through study is of one part.')
     await expect(make(['s1'])).rejects.toThrow('s1 is not a torno part.')
   })
 

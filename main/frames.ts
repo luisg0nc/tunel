@@ -148,6 +148,19 @@ function standing(frames: Record<string, Frame>, stand: Stand): number[] {
 }
 
 /**
+ * Whether parts stand otherwise to each other than they did: other parts, or one moved or turned against the first. The
+ * air through parts joined is the same wherever they all stand together, so a move of them all is none. A micron or a
+ * millionth counts for nothing.
+ */
+export function partsApart(then: Record<string, Frame>, now: Record<string, Frame>): boolean {
+  const ids = Object.keys(then)
+  if (ids.length !== Object.keys(now).length || ids.some((id, i) => Object.keys(now)[i] !== id)) return true
+  const against = (frames: Record<string, Frame>): number[] => ids.slice(1).flatMap((id) => intoFirst(frames[ids[0]!]!, frames[id]!))
+  const [a, b] = [against(then), against(now)]
+  return a.some((n, i) => Math.abs(n - b[i]!) > 1e-6)
+}
+
+/**
  * Whether the items stand otherwise than they did, as far as the flow is concerned: other items, or an item against
  * another, or the first against the project's up and the wind, or against a fixed ground. A pure shift of everything
  * along the ground is none. A micron or a millionth counts for nothing.

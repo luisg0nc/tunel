@@ -44,6 +44,8 @@ export interface Job {
 /** One face of an opening as the job tells it: what torno says of the face, in millimetres in the part's frame. */
 export interface JobFace {
   ref: string
+  /** The part the face is of, in a job of several parts; a job of one says none. */
+  item?: string
   area: number
   centre: Vec3
   /** The outward normal of a flat face; null for any other, which has its `box`. */
@@ -62,11 +64,14 @@ export interface JobOpening {
   faces: JobFace[]
 }
 
-/** The job of a study of air through a part: one item, which is the air's own body, with the identity for a matrix. */
+/**
+ * The job of a study of air through parts: 1 to 4 items, each the air's own body of a part. The first has the identity
+ * for a matrix; each other's takes it into the first's frame, and the engine joins them.
+ */
 export interface ThroughJob {
   protocol: 1
   type: 'through'
-  items: [JobItem]
+  items: JobItem[]
   openings: JobOpening[]
   air: { density: number; viscosity: number }
   mesh: MeshName
@@ -187,6 +192,20 @@ export interface ThroughResult {
   ramp: string[]
   seconds: Record<string, number>
   versions: { solver: string; gmsh: string }
+  /** Of several parts, what crossed each face where two meet; a result of one part has none. */
+  meets?: MeetResult[]
+}
+
+/** What crossed the faces where the air of two parts meets, as the engine sampled it. */
+export interface MeetResult {
+  a: string
+  b: string
+  area_mm2: number
+  /** From `a` into `b`, m3/s: less than 0 where the air goes the other way. */
+  flow_m3s: number
+  /** Static and total pressure averaged over the faces, gauge, Pa. */
+  pressure_pa: number
+  total_pa: number
 }
 
 export type AnyResult = Result | ThroughResult
@@ -215,7 +234,7 @@ export interface Stage {
 }
 
 /** The codes an engine's refusal has. */
-export const ENGINE_CODES = ['job', 'surface_open', 'overlap', 'no_solver', 'mesh', 'diverged', 'timeout', 'mach', 'crash', 'openings', 'inside'] as const
+export const ENGINE_CODES = ['job', 'surface_open', 'overlap', 'apart', 'no_solver', 'mesh', 'diverged', 'timeout', 'mach', 'crash', 'openings', 'inside'] as const
 
 /**
  * What `lines.glb` draws: its lines and their points, and, from the engine of tunel 0.2.1, what they are coloured by:

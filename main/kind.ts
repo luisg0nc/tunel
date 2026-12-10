@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 import { open, readFile, stat, writeFile } from 'node:fs/promises'
 import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
-import type { Alternate, BuildAnswer, BuildContext, BuildProblem, Description, ItemInfo, KindDef, Legend, ProjectRef, Ref } from '@molda/sdk'
+import type { Alternate, BuildAnswer, BuildContext, BuildProblem, Description, Frame, ItemInfo, KindDef, Legend, ProjectRef, Ref } from '@molda/sdk'
 import { z } from 'zod'
 import { CASES } from './cases'
 import type { TunelCtx } from './context'
@@ -17,11 +17,11 @@ import { EngineFailed } from './engine'
 import { openingsFor } from './faces'
 import { carried } from './refs'
 import { framesOf, buildsOf, dataOf, dataThrough, placeOf, solvedOf, staleOf, throughOf } from './solved'
-import { type Stand, standOf } from './frames'
+import { partsApart, type Stand, standOf } from './frames'
 import { GRACE_S, jobOf, runSeconds, throughJobOf } from './job'
 import { hasAir, type JobOpening, type Result, type ThroughResult, type WithAir } from './protocol'
 import { moveWatch, REBUILD_NOTE } from './window'
-import { FLOW_FILE, FLOW_MAX_BYTES, MOST_SPEED_MS, type Flow, type ThroughFlow, itemsNamed, readFlow, template, throughTemplate } from './study'
+import { FLOW_FILE, FLOW_MAX_BYTES, MOST_PARTS, MOST_SPEED_MS, type Flow, type ThroughFlow, itemsNamed, readFlow, template, throughTemplate } from './study'
 import { backFlowWords, capped, figure, machWords, meshWords, settledWords, slowFlowWords, throughSettledWords, throughVerdictOf, verdictOf } from './words'
 
 /** How long torno has to make a part's STEP. */
@@ -245,34 +245,62 @@ async function throughBuild(ctx: TunelCtx, item: ItemInfo, context: BuildContext
   let step = 'part'
   const stop = (): void => signal.throwIfAborted()
   const waited = (): AbortSignal => AbortSignal.any([signal, AbortSignal.timeout(TORNO_MS)])
+  const several = flow.items.length > 1
   try {
-    const id = flow.items[0]!
-    const part = ctx.host.items.get(project, id)
-    if (!part || part.toolkit !== 'torno' || part.kind !== 'part') return failed(step, `${id} is not a torno part.`)
-    const read = reads[id]
-    if (!read) return failed(step, `${id} has no good build yet: build it, then build ${item.id} again.`)
-    const bodies = ctx.torno.latest(project, id)?.parts ?? []
-    if (!bodies.includes(flow.body)) return failed('body', `${id} has no body "${flow.body}": its bodies are ${bodies.length === 0 ? 'none' : bodies.join(', ')}.`)
+    // Each part as the build was handed it: a torno part, built, with the body the study names.
+    const builds: Record<string, number> = {}
+    const outs: Record<string, string> = {}
+    for (const id of flow.items) {
+      const part = ctx.host.items.get(project, id)
+      if (!part || part.toolkit !== 'torno' || part.kind !== 'part') return failed(step, `${id} is not a torno part.`)
+      const read = reads[id]
+      if (!read) return failed(step, `${id} has no good build yet: build it, then build ${item.id} again.`)
+      const body = flow.bodies[id]!
+      const bodies = ctx.torno.latest(project, id)?.parts ?? []
+      if (!bodies.includes(body)) return failed('body', `${id} has no body "${body}": its bodies are ${bodies.length === 0 ? 'none' : bodies.join(', ')}.`)
+      builds[id] = read.number
+      outs[id] = read.out
+    }
+
+    // The air of several parts is joined as they stand; one part's stands anywhere.
+    let frames: Record<string, Frame> | undefined
+    if (several) {
+      step = 'frame'
+      const placed = framesOf(ctx, project, flow.items)
+      if (placed.missing.length > 0) return failed(step, `${placed.missing[0]} is not placed in the Assembly: the air of several parts is joined as they stand.`)
+      frames = placed.frames
+    }
 
     step = 'openings'
     stop()
     progress('Following the faces to the build')
-    const to = { number: read.number, out: read.out }
-    const faces = await carried(ctx, project, flow, item, to, { signal: waited() })
-    if (faces.gone !== null) return failed(step, `${id} #${faces.gone}, which the faces are of, is no longer kept: name the faces again from a newer build and set of_build.`)
-    const lost = [...flow.inlets.map((one) => ({ one, kind: 'inlet' })), ...flow.outlets.map((one) => ({ one, kind: 'outlet' }))].flatMap(({ one, kind }) =>
-      one.faces.filter((ref) => faces.faces[ref] === null).map((ref) => lostWords(kind, one.name, ref, id, read.number))
-    )
+    const carriedFaces: Record<string, string | null> = {}
+    const lost: string[] = []
+    for (const id of flow.items) {
+      const to = { number: builds[id]!, out: outs[id]! }
+      const faces = await carried(ctx, project, flow, item, to, { signal: waited() }, id)
+      if (faces.gone !== null) return failed(step, `${id} #${faces.gone}, which the faces are of, is no longer kept: name the faces again from a newer build and set of_build.`)
+      Object.assign(carriedFaces, faces.faces)
+    }
+    for (const { one, kind } of [...flow.inlets.map((one) => ({ one, kind: 'inlet' })), ...flow.outlets.map((one) => ({ one, kind: 'outlet' }))]) {
+      for (const ref of one.faces) {
+        const id = ref.slice(0, ref.indexOf('/'))
+        if (carriedFaces[ref] === null) lost.push(lostWords(kind, one.name, ref, id, builds[id]!))
+      }
+    }
     if (lost.length > 0) return failed(step, lost[0]!, lost.slice(1).map((message) => ({ code: step, severity: 'error' as const, message })))
 
     step = 'step'
-    stop()
-    progress(`Making the STEP of the ${flow.body} of ${id}`)
-    const file = (await ctx.torno.step(project, id, { build: read.number, parts: [flow.body], signal: waited() })).file
+    const steps: Record<string, string> = {}
+    for (const id of flow.items) {
+      stop()
+      progress(`Making the STEP of the ${flow.bodies[id]} of ${id}`)
+      steps[id] = (await ctx.torno.step(project, id, { build: builds[id], parts: [flow.bodies[id]!], signal: waited() })).file
+    }
 
     step = 'openings'
     stop()
-    const where = await openingsFor(ctx.torno, project, read.number, flow, faces.faces as Record<string, string>, signal)
+    const where = await openingsFor(ctx.torno, project, several ? builds : builds[flow.items[0]!]!, flow, carriedFaces as Record<string, string>, signal)
     if ('failed' in where) return failed(step, where.failed)
     const fast = tooFast(where.openings)
     if (fast !== null) return failed('mach', fast)
@@ -281,14 +309,16 @@ async function throughBuild(ctx: TunelCtx, item: ItemInfo, context: BuildContext
     stop()
     const threads = Math.max(1, availableParallelism() - 2)
     const run_s = runSeconds((Date.now() - started) / 1000)
-    if (run_s < GRACE_S) return failed('timeout', 'The STEP file took so long that there was no time left to solve. Build it again.')
+    if (run_s < GRACE_S) return failed('timeout', `The STEP ${several ? 'files' : 'file'} took so long that there was no time left to solve. Build it again.`)
     const work_dir = await ctx.host.cache.dir(CASES)
     const job = join(out, 'job.json')
-    await writeFile(job, `${JSON.stringify(throughJobOf(flow, file, where.openings, threads, run_s, work_dir))}\n`)
+    const made = throughJobOf(flow, steps, where.openings, threads, run_s, work_dir, frames)
+    await writeFile(job, `${JSON.stringify(made)}\n`)
     const solved = await ctx.engine.solve<ThroughResult>(job, out, ({ line, fraction }) => progress(line, fraction), signal)
     stop()
     if (solved.type !== 'through') throw new Error("The engine answered an outside result to a job of air through a part: it and tunel do not agree on the protocol.")
-    return await throughAnswer(capped(solved), out, { [id]: read.number }, where.openings.map(placeOf), problems)
+    const matrices = Object.fromEntries(made.items.map((one) => [one.id, one.matrix]))
+    return await throughAnswer(capped(solved), out, builds, where.openings.map((one) => placeOf(one, matrices)), problems, frames)
   } catch (e) {
     return ended(e, signal, step)
   }
@@ -328,7 +358,14 @@ function throughTrustOf(result: ThroughResult): BuildProblem[] {
   ]
 }
 
-async function throughAnswer(result: ThroughResult, out: string, parts: Record<string, number>, places: ReturnType<typeof placeOf>[], problems: BuildProblem[]): Promise<BuildAnswer> {
+async function throughAnswer(
+  result: ThroughResult,
+  out: string,
+  parts: Record<string, number>,
+  places: ReturnType<typeof placeOf>[],
+  problems: BuildProblem[],
+  frames?: Record<string, Frame>
+): Promise<BuildAnswer> {
   const files = { glb: join(out, 'flow.glb'), refs: join(out, 'flow.refs.json') }
   const legend = throughLegend(result)
   const hash = createHash('sha256').update(await readFile(files.glb)).update(await readFile(files.refs)).update(JSON.stringify(legend))
@@ -339,7 +376,7 @@ async function throughAnswer(result: ThroughResult, out: string, parts: Record<s
     problems: [...problems, ...throughTrustOf(result)],
     scene: { ...files, version: hash.digest('hex').slice(0, 16), covers: true, legend },
     ...(alternates.length === 0 ? {} : { alternates }),
-    data: dataThrough(result, parts, places)
+    data: dataThrough(result, parts, places, frames)
   }
 }
 
@@ -374,7 +411,14 @@ function describeRef(ctx: TunelCtx, ref: Ref, item: ItemInfo, project: ProjectRe
   const good = buildsOf(ctx, project, item.id).good
   const solved = solvedOf(good) ?? throughOf(good)
   const built = solved?.parts[rest]
-  if (!good || built === undefined) return null
+  if (!good || !solved || built === undefined) return null
+  const parts = Object.entries(solved.parts)
+  // The air of several parts is joined into one skin, named by the first.
+  if ('type' in solved && parts.length > 1) {
+    if (parts[0]![0] !== rest) return null
+    const each = parts.map(([id, number]) => `${id} #${number}`)
+    return { label: rest, line: `Pressure on the air of ${each.slice(0, -1).join(', ')} and ${each.at(-1)}, joined, as solved in ${item.id} #${good.number}` }
+  }
   return { label: rest, line: `Pressure on ${rest} #${built}, as solved in ${item.id} #${good.number}` }
 }
 
@@ -384,19 +428,27 @@ export function flowKind(ctx: TunelCtx): KindDef {
     kind: 'flow',
     name: 'Flow study',
     createInput: {
-      items: z.array(z.string()).min(1).max(MOST_ITEMS).describe('The torno parts to put in the air, the first of which the study stands on; for air through a part, the one part'),
-      type: z.enum(['outside', 'through']).optional().describe('outside (the default): the air round the parts. through: the air through one body of a part, which is the air\'s own shape')
+      items: z
+        .array(z.string())
+        .min(1)
+        .max(MOST_ITEMS)
+        .describe(`The torno parts to put in the air, the first of which the study stands on; for air through parts, 1 to ${MOST_PARTS} parts whose air bodies meet, named directly`),
+      type: z
+        .enum(['outside', 'through'])
+        .optional()
+        .describe("outside (the default): the air round the parts. through: the air through a body of each part, which is the air's own shape, joined as the parts stand")
     },
     create: (_item, { project, input }) => {
       const items = (input.items as string[]).map(String)
       if (new Set(items).size !== items.length) throw new Error('A part is named twice: name each once.')
       const through = input.type === 'through'
-      if (through && items.length !== 1) throw new Error('A through study is of one part.')
+      if (through && items.length > MOST_PARTS) throw new Error(`A study through joins the air of at most ${MOST_PARTS} parts.`)
       for (const id of items) {
         const part = ctx.host.items.get(project, id)
         if (!part || part.toolkit !== 'torno' || part.kind !== 'part') throw new Error(`${id} is not a torno part.`)
       }
-      return { [FLOW_FILE]: through ? throughTemplate(items[0]!, ctx.torno.latest(project, items[0]!)?.build ?? null) : template(items) }
+      if (!through) return { [FLOW_FILE]: template(items) }
+      return { [FLOW_FILE]: throughTemplate(items, Object.fromEntries(items.map((id) => [id, ctx.torno.latest(project, id)?.build ?? null]))) }
     },
     sources: [FLOW_FILE],
     long: true,
@@ -407,8 +459,9 @@ export function flowKind(ctx: TunelCtx): KindDef {
       const { flow } = readFlow(text)
       const items = flow?.items ?? itemsNamed(text)
       if (items.length === 0) return { items: [] }
-      // Air through a part does not care where the part stands: nothing watches a move, and a move asks for no build.
-      if (flow?.type === 'through') return { items, placedWith: items[0], onChange: flow.mesh === 'quick' ? 'build' : 'wait' }
+      // Air through one part does not care where the part stands: nothing watches a move, and a move asks for no build.
+      // Of several, a part moved against another is another air.
+      if (flow?.type === 'through' && items.length === 1) return { items, placedWith: items[0], onChange: flow.mesh === 'quick' ? 'build' : 'wait' }
       moved(project, item.id, items)
       // A move of an item is no build. A quick study is built again for one; a slower one says it is out of date.
       if (flow?.mesh === 'quick') askAgainIfMoved(ctx, project, item.id, items)
@@ -428,10 +481,13 @@ function askAgainIfMoved(ctx: TunelCtx, project: ProjectRef, id: string, items: 
     const { status } = ctx.host.builds.state(project, id)
     // Nothing is asked of a build that is on its way, or that failed and waits for the agent.
     if (status !== 'ok') return
-    const solved = solvedOf(buildsOf(ctx, project, id).good)
-    if (!solved) return
+    const { good } = buildsOf(ctx, project, id)
+    const solved = solvedOf(good)
+    const through = solved ? null : throughOf(good)
+    if (!solved && !through?.frames) return
     const { frames, missing } = framesOf(ctx, project, items)
-    if (missing.length === 0 && staleOf(solved, frames)) ctx.host.builds.request(project, id, { note: MOVED_NOTE })
+    const apart = solved ? staleOf(solved, frames) : partsApart(through!.frames!, frames)
+    if (missing.length === 0 && apart) ctx.host.builds.request(project, id, { note: MOVED_NOTE })
   } catch (e) {
     ctx.host.log(`tunel: ${said(e)}`)
   }

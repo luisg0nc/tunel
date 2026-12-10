@@ -214,3 +214,42 @@ describe("the engine's result.through.json", () => {
     expect(result.pressure.max_pa).toBeGreaterThan(result.pressure.min_pa)
   })
 })
+
+describe("the engine's job and result of several parts", () => {
+  /** The job tunel makes of the engine README's study of a duct and a pipe that meet end to end. */
+  const made = () => {
+    const { flow, problems } = readFlow(
+      JSON.stringify({
+        format: 1,
+        type: 'through',
+        items: ['duct', 'pipe'],
+        body: 'air',
+        of_build: { duct: 3, pipe: 2 },
+        inlets: [{ name: 'in', faces: ['duct/air/F1'], speed_ms: 6 }],
+        outlets: [{ name: 'out', faces: ['pipe/air/F2'], pressure_pa: 0 }],
+        mesh: 'quick'
+      })
+    )
+    expect(problems).toEqual([])
+    const face = (ref: string, item: string, centre: [number, number, number], normal: [number, number, number]) => ({ ref, item, area: 1600, centre, normal })
+    const openings: JobOpening[] = [
+      { name: 'in', kind: 'inlet', speed_ms: 6, flow_m3s: null, pressure_pa: null, faces: [face('duct/air/F1', 'duct', [0, 20, 20], [-1, 0, 0])] },
+      { name: 'out', kind: 'outlet', speed_ms: null, flow_m3s: null, pressure_pa: 0, faces: [face('pipe/air/F2', 'pipe', [200, 20, 20], [1, 0, 0])] }
+    ]
+    const frames: Record<string, Frame> = { duct: { position: [500, 0, 40], rotation: [0, 0, 0] }, pipe: { position: [700, 0, 40], rotation: [0, 0, 0] } }
+    return throughJobOf(flow as never, { duct: '/work/duct/air.step', pipe: '/work/pipe/air.step' }, openings, 8, 14_100, '/cache/tunel/cases', frames)
+  }
+
+  it.skipIf(!has('job.parts.json'))("is the engine's job for the same study, value for value but the work folder's", () => {
+    const { work_dir: _mine, ...mine } = JSON.parse(JSON.stringify(made()))
+    const { work_dir: _theirs, ...theirs } = json('job.parts.json')
+    expect(mine).toEqual(theirs)
+  })
+
+  it.skipIf(!has('result.parts.json'))('is read as a through result whose meets are kept, and said', async () => {
+    const result = (await throughResultIn(buildWith('result.parts.json')))!
+    expect(result.meets).toEqual([expect.objectContaining({ a: 'duct', b: 'pipe' })])
+    const kept = JSON.parse(JSON.stringify(dataThrough(result, { duct: 3, pipe: 2 }, [], { duct: { position: [0, 0, 0], rotation: [0, 0, 0] }, pipe: { position: [200, 0, 0], rotation: [0, 0, 0] } })))
+    expect(throughOf({ item: 's1', number: 1, status: 'ok', data: kept } as never)).toMatchObject({ parts: { duct: 3, pipe: 2 }, result: { meets: result.meets } })
+  })
+})

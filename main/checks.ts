@@ -131,7 +131,7 @@ async function throughAnswer(ctx: TunelCtx, item: ItemInfo, project: ProjectRef,
   // The whole result when the folder has it: the record keeps what a check needs, but the folder has all.
   const result = (await throughResultIn(build.out)) ?? kept?.result ?? null
   if (!result) return unchecked(`What ${item.id} #${build.number} solved cannot be read.`)
-  const behind = outOfDateThrough(ctx, project, item.id)
+  const behind = outOfDateThrough(ctx, project, item.id, kept)
   if (behind !== null) return unchecked(`Out of date: ${behind}.`)
   const mach = machWords(result)
   if (mach !== null) return unchecked(mach)

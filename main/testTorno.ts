@@ -42,10 +42,13 @@ export interface TornoStand {
   }
 }
 
+/** The bodies of each part; one not named has `body` alone. */
+const BODIES: Record<string, string[]> = { manifold: ['body', 'air'], pipe: ['air'] }
+
 export function tornoStand(root: string): TornoStand {
   const stand: TornoStand = {
     api: undefined as unknown as TornoApi,
-    latest: { body: 12, wing: 7, manifold: 12 },
+    latest: { body: 12, wing: 7, manifold: 12, pipe: 4 },
     stepFails: null,
     faces: {},
     likes: {},
@@ -53,7 +56,7 @@ export function tornoStand(root: string): TornoStand {
   }
   stand.api = {
     api: 1,
-    latest: (_project, item) => (stand.latest[item] == null ? null : { build: stand.latest[item], parts: item === 'manifold' ? ['body', 'air'] : ['body'] }),
+    latest: (_project, item) => (stand.latest[item] == null ? null : { build: stand.latest[item], parts: BODIES[item] ?? ['body'] }),
     async making() {
       return null
     },
@@ -116,8 +119,8 @@ export interface Rig {
   requested: Array<{ item: string; note?: string }>
   /** The builds of the parts whose folders are gone, by number. */
   gone: Set<number>
-  /** tunel's `<study>/refs.json`; null when there is none. */
-  refsFile(): { first: number; of: number; faces: Record<Ref, Ref> } | null
+  /** tunel's `<study>/refs.json`, or another file of its by `name`; null when there is none. */
+  refsFile(name?: string): { first: number; of: number; faces: Record<Ref, Ref> } | null
   /** Where each part stands in the project; a part with null is not placed. */
   frames: Record<string, Frame | null>
   /** What tunel sent its window, in order. */
@@ -136,7 +139,8 @@ export function rig(): Rig {
   const parts: Record<string, ItemInfo> = {
     body: { id: 'body', toolkit: 'torno', kind: 'part', dir: join(root, 'body') },
     wing: { id: 'wing', toolkit: 'torno', kind: 'part', dir: join(root, 'wing') },
-    manifold: { id: 'manifold', toolkit: 'torno', kind: 'part', dir: join(root, 'manifold') }
+    manifold: { id: 'manifold', toolkit: 'torno', kind: 'part', dir: join(root, 'manifold') },
+    pipe: { id: 'pipe', toolkit: 'torno', kind: 'part', dir: join(root, 'pipe') }
   }
   const gone = new Set<number>()
   mkdirSync(study.dir)
@@ -145,7 +149,12 @@ export function rig(): Rig {
   const requested: Rig['requested'] = []
   const sent: Array<[string, unknown]> = []
   const state: Rig['state'] = { status: 'ok' }
-  const frames: Rig['frames'] = { body: { position: [0, 0, 0], rotation: [0, 0, 0] }, wing: { position: [2100, 0, 600], rotation: [0, 0, 0] }, manifold: { position: [0, 0, 0], rotation: [0, 0, 0] } }
+  const frames: Rig['frames'] = {
+    body: { position: [0, 0, 0], rotation: [0, 0, 0] },
+    wing: { position: [2100, 0, 600], rotation: [0, 0, 0] },
+    manifold: { position: [0, 0, 0], rotation: [0, 0, 0] },
+    pipe: { position: [200, 0, 0], rotation: [0, 0, 0] }
+  }
 
   const host = {
     ui: { send: (event: string, body: unknown) => void sent.push([event, body]) },
@@ -188,8 +197,8 @@ export function rig(): Rig {
     requested,
     frames,
     gone,
-    refsFile() {
-      const file = join(root, '.molda', 'tunel', 's1', 'refs.json')
+    refsFile(name = 'refs.json') {
+      const file = join(root, '.molda', 'tunel', 's1', name)
       return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as ReturnType<Rig['refsFile']>) : null
     },
     sent,
@@ -251,4 +260,13 @@ export const THROUGH = {
   air: { density: 1.225, viscosity: 1.5e-5 },
   mesh: 'quick',
   note: ''
+}
+
+/** A through study of two parts, `manifold` and `pipe`, whose air bodies meet: in at the manifold's face 1, out at the pipe's face 2. */
+export const PARTS = {
+  ...THROUGH,
+  items: ['manifold', 'pipe'],
+  of_build: { manifold: 12, pipe: 4 },
+  inlets: [{ name: 'in', faces: ['manifold/air/F1'], speed_ms: 6 }],
+  outlets: [{ name: 'out', faces: ['pipe/air/F2'], pressure_pa: 0 }]
 }

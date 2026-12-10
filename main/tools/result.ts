@@ -8,7 +8,7 @@ import { pointInProject } from '../frames'
 import { buildsOf, outOfDate, outOfDateThrough, solvedOf, studiesOf, throughOf } from '../solved'
 import type { Forces } from '../protocol'
 import type { SolvedThrough } from '../solved'
-import { aheadWords, figure, flowIn, machWords, groundWords, kmh, liftWords, meshWords, openingWords, SETTLED, SIDE_WORDS, signed, throughTrustWords, wallWords, wayWords } from '../words'
+import { aheadWords, figure, flowIn, machWords, groundWords, kmh, liftWords, meetWords, meshWords, openingWords, SETTLED, SIDE_WORDS, signed, throughTrustWords, wallWords, wayWords } from '../words'
 
 const input = { study: z.string().max(40).describe('The id of the study.') }
 
@@ -24,8 +24,9 @@ function forceWords(name: string, f: Forces, first: Frame): string {
 /** What a build of air through a part found, in lines. */
 function throughLines(ctx: TunelCtx, project: ProjectRef, id: string, newest: BuildRecord, good: BuildRecord, solved: SolvedThrough): string[] {
   const { result: r, parts } = solved
-  const old = outOfDateThrough(ctx, project, id)
+  const old = outOfDateThrough(ctx, project, id, solved)
   const built = Object.entries(parts).map(([item, build]) => `${item} #${build}`).join(', ')
+  const meets = r.meets ?? []
   const trust = throughTrustWords(r).filter((line) => !line.startsWith('Mesh ') && !line.startsWith('Good for comparing') && !line.startsWith(SETTLED[r.settled]))
   return [
     ...(newest === good ? [] : [`${id} #${newest.number} failed: ${newest.verdict}`]),
@@ -37,6 +38,7 @@ function throughLines(ctx: TunelCtx, project: ProjectRef, id: string, newest: Bu
     `Flow in ${figure(flowIn(r.openings) * 1000)} l/s. Reynolds number at the inlet ${figure(r.reynolds)}.`,
     'Openings: flows are positive into the air at an inlet and out of it at an outlet; pressures are gauge.',
     ...r.openings.map((one) => openingWords(one, r.split)),
+    ...(meets.length === 0 ? [] : ['Where two parts meet: the flow from the first into the second, and the pressures averaged over the faces they share.', ...meets.map(meetWords)]),
     ...trust,
     `Pressure on the walls from ${figure(r.pressure.min_pa)} to ${figure(r.pressure.max_pa)} Pa. Solver ${r.versions.solver}.`,
     meshWords(r),
