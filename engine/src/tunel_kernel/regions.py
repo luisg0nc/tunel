@@ -54,8 +54,13 @@ class _Measured:
     corners: np.ndarray
 
 
-def _measured(surface: Surface) -> dict[int, _Measured]:
+def _measured(surface: Surface, matrix: np.ndarray | None = None) -> dict[int, _Measured]:
+    """Each face of the surface measured in mm, in the frame of the item `matrix` takes into the first's (the first's
+    own where there is none)."""
     points = surface.points * 1000
+    if matrix is not None:
+        # p = R q + t in the first's frame is q = Rᵀ (p - t) in the item's.
+        points = (points - matrix[:3, 3]) @ matrix[:3, :3]
     found = {}
     for tag in np.unique(surface.faces):
         indices = np.flatnonzero(surface.faces == tag)
@@ -105,11 +110,18 @@ def _candidates(face: Face, faces: Mapping[int, _Measured], reach: float) -> lis
     return [tag for tag in boxed if float(distances_to_flat(faces[tag].corners, np.asarray(face.centre, dtype=float)).min()) <= held]
 
 
-def sort(surface: Surface, openings: Sequence[Opening]) -> dict[str, np.ndarray]:
-    """The triangles of each opening, by its name, in the job's order. The rest is the wall (`wall`)."""
+def sort(surface: Surface, openings: Sequence[Opening], frames: Mapping[str, np.ndarray] | None = None) -> dict[str, np.ndarray]:
+    """The triangles of each opening, by its name, in the job's order. The rest is the wall (`wall`). `frames` takes each
+    item's millimetres into the first's: a face of an item in it is measured in that item's own frame, as torno told it."""
     if surface.faces is None or len(surface.faces) != len(surface.triangles):
         raise EngineError("openings", f"The faces of {surface.id} are not known, so its openings cannot be found.", AT)
-    faces = _measured(surface)
+    measured: dict[str, dict[int, _Measured]] = {}
+
+    def faces_of(item: str) -> dict[int, _Measured]:
+        if item not in measured:
+            measured[item] = _measured(surface, (frames or {}).get(item))
+        return measured[item]
+
     points = surface.points * 1000
     diagonal = float(np.linalg.norm(points.max(axis=0) - points.min(axis=0))) if len(points) else 0.0
     reach = max(CENTRE_MM, CENTRE_SHARE * diagonal)
@@ -118,6 +130,7 @@ def sort(surface: Surface, openings: Sequence[Opening]) -> dict[str, np.ndarray]
     for opening in openings:
         indices = []
         for face in opening.faces:
+            faces = faces_of(face.item)
             like = _candidates(face, faces, reach)
             if len(like) != 1:
                 how_many = "no face" if not like else f"{len(like)} faces"

@@ -198,6 +198,19 @@ class Opening:
     back_share: float
 
 
+@dataclass(frozen=True)
+class MeetResult:
+    """What crossed the face where two parts meet: the flow from `a` into `b` (m³/s) and the static and total pressure
+    over it (Pa, gauge), means over the last fifth of the iterations."""
+
+    a: str
+    b: str
+    area_mm2: float
+    flow_m3s: float
+    pressure_pa: float
+    total_pa: float
+
+
 def _weighed(flows: np.ndarray, totals: np.ndarray) -> np.ndarray:
     """The total pressure of several openings, each weighed by its flow, iteration by iteration: (openings, n)."""
     weights = np.maximum(flows, 0.0)
@@ -281,9 +294,24 @@ def through_of(
     friction: float,
     air: Mapping[str, Any],
     lines: Mapping[str, Any],
+    meets: Sequence[MeetResult] = (),
 ) -> dict[str, Any]:
-    """`result.json` of a through study, as the protocol says it. `lines` is as `of` has it."""
+    """`result.json` of a through study, as the protocol says it. `lines` is as `of` has it. A study of several parts says
+    what crossed each face where two of them meet (`meets`); one of one part has no such key."""
     numbers = through_numbers(openings)
+    told = {
+        "meets": [
+            {
+                "a": m.a,
+                "b": m.b,
+                "area_mm2": _round(m.area_mm2, 6),
+                "flow_m3s": _round(m.flow_m3s),
+                "pressure_pa": _round(m.pressure_pa),
+                "total_pa": _round(m.total_pa),
+            }
+            for m in meets
+        ]
+    } if len(job.items) > 1 else {}
     return {
         "protocol": PROTOCOL,
         "type": job.type,
@@ -321,4 +349,5 @@ def through_of(
         "friction": {"max_pa": _round(friction, 4)},
         "air": dict(air),
         "lines": dict(lines),
+        **told,
     }

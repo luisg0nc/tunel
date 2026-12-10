@@ -49,9 +49,10 @@ The end line is `{ "ok": true, "result": Result }` or `{ "ok": false, "code": st
 | `mach` | the wind, or the air at an inlet (by its speed, its flow or its pressure), is past Mach 0.3 (about 103 m/s) |
 | `no_solver` | no install was found, or the one found cannot be run (said before anything is made) |
 | `surface_open` | an item's surface is not closed (naming the items; of a through study, the middle of the hole) |
-| `openings` | of a through study: a face of an opening matches no face of the body, or several, or one that another opening has; every face is named, so there is no wall; or no air went through any opening |
+| `openings` | of a through study: a face of an opening matches no face of the body, or several, or one that another opening has, or lies where two parts meet; every face is named, so there is no wall; or no air went through any opening |
 | `inside` | of a through study: no point inside the body was found in from the first inlet |
-| `overlap` | two items share volume, or the ground cuts through an item (naming them) |
+| `overlap` | two items share volume, or the ground cuts through an item (naming them); of a through study of several parts, two bodies share more than a sliver |
+| `apart` | of a through study of several parts: the bodies do not all meet over a face (naming the nearest two and the gap) |
 | `mesh` | gmsh could not make an item's surface, the mesher failed, or the mesh failed its check |
 | `diverged` | the solver's residuals ran away or it hit a floating point fault: it is stopped at once |
 | `timeout` | the whole ran past `run_s` |
@@ -129,8 +130,8 @@ fills. It comes in by its inlets and leaves by its outlets, each a set of the bo
 }
 ```
 
-- `items` is one item, its `step` the body alone, with the identity `matrix`. `wind`, `up`, `ground` and `reference`
-  are refused here, as `openings` is in an outside study.
+- `items` is one item, its `step` the body alone, with the identity `matrix` (or several: "Several parts", below).
+  `wind`, `up`, `ground` and `reference` are refused here, as `openings` is in an outside study.
 - `openings`: 1 to 8 inlets and 1 to 8 outlets, each name once and 1 to 40 characters. An inlet gives exactly one of
   `speed_ms` (over 0, along its inward normal), `flow_m3s` (over 0, in) or `pressure_pa` (total, gauge). An outlet gives
   exactly one of `pressure_pa` (static, gauge) or `flow_m3s` (over 0, out). The others are null. At least one opening
@@ -144,6 +145,54 @@ fills. It comes in by its inlets and leaves by its outlets, each a set of the bo
   A face that matches none, or several, or one another opening has, is `openings`, naming the ref and the opening.
 - The body must be closed: an edge of the wall that borders only one triangle and no opening is a hole, which is
   `surface_open` with its middle.
+
+### Several parts
+
+The air may run through up to 4 parts (`MOST_PARTS`), each its own body, placed as the parts stand. The engine joins
+them into one body and studies that as it studies one.
+
+```json
+{
+  "protocol": 1,
+  "type": "through",
+  "items": [
+    { "id": "duct", "step": "/work/duct/air.step", "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+    { "id": "pipe", "step": "/work/pipe/air.step", "matrix": [1, 0, 0, 200, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }
+  ],
+  "openings": [
+    { "name": "in", "kind": "inlet", "speed_ms": 6, "flow_m3s": null, "pressure_pa": null,
+      "faces": [{ "ref": "duct/air/F1", "item": "duct", "area": 1600, "centre": [0, 20, 20], "normal": [-1, 0, 0] }] },
+    { "name": "out", "kind": "outlet", "speed_ms": null, "flow_m3s": null, "pressure_pa": 0,
+      "faces": [{ "ref": "pipe/air/F2", "item": "pipe", "area": 1600, "centre": [200, 20, 20], "normal": [1, 0, 0] }] }
+  ],
+  "air": { "density": 1.225, "viscosity": 1.5e-5 },
+  "mesh": "quick",
+  "threads": 8,
+  "run_s": 14100,
+  "solver_dir": null,
+  "work_dir": "/work/cache/tunel/solves"
+}
+```
+
+- `items`: 1 to 4, each id once. The first has the identity `matrix`, and the study is in its frame. Each other's
+  `matrix` takes it into the first's frame, and must be rigid (a turn and a move, with no scale).
+- A face's `item` is the id of the part it is of, and may be left out of a face of the first. Its `centre`, `normal`
+  and `box` are in that part's own frame, as torno answers them; the engine moves them by its `matrix`.
+- The join (`join.py`) is gmsh's own kernel, OpenCASCADE, run as a program on a `.geo` it writes, as the surfaces are.
+  A first run places each body and, of each two whose boxes come within 1 mm, says the volume they share and the faces
+  their pieces share, and meshes those faces. A second joins all the bodies into one and meshes its skin, each triangle
+  tagged with its face, as one STEP's is. The kernel's tolerance is 0.001 mm (`TOUCH_MM`).
+- Before any case is made, each of these fails in words. Two bodies share more than a sliver, more than 0.5 mm deep on
+  the mean (`SLIVER_MM`, twice the volume shared over the area round it): `overlap`, "duct and pipe overlap by 3530 mm3,
+  about 3.75 mm deep. Their air may overlap by a sliver of at most 0.5 mm: move one in the Assembly so that they meet at
+  a face." The bodies are not all one piece by what touches what: `apart`, naming the nearest two of two pieces and the
+  gap between their skins, "duct and pipe do not touch: their air is 3 mm apart. Move one in the Assembly so that the
+  two meet at a face.", or, where they touch along an edge or at a point alone, "duct and pipe touch only along an edge
+  or at a point: their air must meet over a face. Move one in the Assembly." A join of more than one volume is `apart`
+  too: "Joined, the air of duct and pipe is 2 pieces, not one. Each part's air must meet another's over a face." A body
+  that is no closed solid is `surface_open`.
+- An opening on a face where two parts meet is `openings`: "The outlet "out" names duct/air/F2, which lies where duct
+  meets pipe, inside the joined air: it can be no opening. Name a face on the outside of the air."
 
 ## The result
 
@@ -234,6 +283,11 @@ It has no `wind`, `up`, `ground`, `reference` or `forces`; `layers_share` and `y
   `speed_max_ms` is the most speed in the air, as `air.speed_max_ms`.
 - `air` is `air.bin`'s header as outside, and `"p_unit": "Pa"`: its second plane, and `cp_min` and `cp_max`, are of
   the pressure in Pa. An outside result has no `p_unit`, and a reader takes one without it as the pressure coefficient.
+- Of several parts, `meets` says each two that meet, in the job's order of the first and then of the second:
+  `{ "a": "duct", "b": "pipe", "area_mm2": 706.9, "flow_m3s": 0.0096, "pressure_pa": 21.4, "total_pa": 30.9 }`.
+  `area_mm2` is of the faces where they meet, `flow_m3s` the flow across them from `a` into `b` (less than 0 where
+  the air goes the other way), and `pressure_pa` and `total_pa` the static and total pressure averaged over them, each
+  the mean over the last fifth of the iterations. A result of one part has no `meets`.
 
 ## The out folder
 
@@ -355,6 +409,12 @@ opening `flow_<i>`, a `surfaceFieldValue` that sums `phi` on its patch, and `pre
 `pTotal` over its area, at each iteration and logged; then y+, the wall shear stress on `air_wall`, `skin`, the VTK of
 `air_wall`, `openings`, the VTK of each opening's `p` and `U`, and `air`, the cloud on the body's box.
 
+Of several parts, the faces where each two meet are inside the air, so they are no patch: each is an STL of its own,
+`meet_<k>.stl`, its triangles facing from the first part into the second, and two more `surfaceFieldValue`s sample the
+air on it (`regionType sampledSurface`, a `meshedSurface` from the cells it crosses, interpolated): `meet_flow_<k>`
+integrates `U` along its normals, and `meet_pressure_<k>` averages `p` and `pTotal` over it, at each iteration and not
+logged. They are small beside the solve: a face where two parts meet has a few hundred triangles.
+
 ## The fixtures
 
 `tests/fixtures/` holds the contract as files, for the toolkit's TypeScript tests to read:
@@ -366,6 +426,8 @@ opening `flow_<i>`, a `surfaceFieldValue` that sums `phi` on its patch, and `pre
   `layers_share` and `yplus` are null.
 - `job.through.json` is the through job shown above, a T with one inlet and two outlets, and `result.through.json` the
   result of the tests' stand-in of it, on a T of 40 mm cubes.
+- `job.parts.json` is the job of several parts shown above, a duct and a pipe that meet end to end, and
+  `result.parts.json` the result of the stand-in of it, with their join made of cubes.
 - `air.tiny.bin` is an `air.bin` of 4 x 3 x 2 cells written by `air.write`, some with no air, and `air.tiny.json` the
   values it was written from, its header and what each byte decodes to.
 
@@ -389,6 +451,7 @@ tests/test_fixtures.py` writes them again.
 | `read` | the forces, the skin's VTK, y+, the sampled cloud of the air, and a patch's sums and means |
 | `results` | how well it settled, the forces along the job's axes, the openings' numbers, `probe.bin`, `result.json` |
 | `regions` | of a through study, the body's triangles sorted to its openings, and the holes of its wall |
+| `join` | of a through study of several parts, their bodies checked two by two and joined, and where they meet |
 | `inside` | of a through study, whether a point is inside the body, and the point the mesher keeps |
 | `glb` | `flow.glb` and its ref map, `friction.glb`, `lines.glb`, the coarser skin |
 | `air` | the grid of the air and `air.bin` |

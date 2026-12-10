@@ -9,6 +9,11 @@ import { figure } from './words'
 export const FLOW_FILE = 'flow.json'
 export const FLOW_MAX_BYTES = 65_536
 export const MOST_ITEMS = 16
+/**
+ * The most parts the air of a study through may run through. Every two are checked before the mesh, and each face where
+ * two meet is measured at every iteration; a path of air through more parts than this is rare.
+ */
+export const MOST_PARTS = 4
 /** About Mach 0.3 in air: past it the flow is no longer taken as incompressible. */
 export const MOST_SPEED_MS = 102
 /** How far yaw and pitch may turn the air, in degrees. */
@@ -55,15 +60,22 @@ export interface Opening {
   pressure_pa: number | null
 }
 
-/** Air through one body of one torno part, which is the air's own shape, from inlets to outlets. */
+/**
+ * Air through the air bodies of 1 to `MOST_PARTS` torno parts, which are the air's own shape, from inlets to outlets.
+ * Of several parts the engine joins the bodies as the parts stand in the Assembly.
+ */
 export interface ThroughFlow {
   type: 'through'
-  /** Exactly one item. */
+  /** 1 to `MOST_PARTS` items, the first of which the study stands on. */
   items: string[]
-  /** The body of the item that is the air. */
+  /** The body of the first part that is the air. */
   body: string
-  /** The build the face refs are of; null when the file says none. */
+  /** The body of each part that is the air: the one name for all, or each part's as the file says. */
+  bodies: Record<string, string>
+  /** The build the first part's face refs are of; null when the file says none. */
   of_build: number | null
+  /** The build each part's face refs are of, null for a part the file says none of. */
+  builds: Record<string, number | null>
   inlets: Opening[]
   outlets: Opening[]
   air: { density: number; viscosity: number }
@@ -126,9 +138,9 @@ function objectAt(value: unknown, at: string, say: Say): Obj | null {
   return null
 }
 
-function readItems(value: unknown, say: Say, most = MOST_ITEMS): string[] {
+function readItems(value: unknown, say: Say, most = MOST_ITEMS, why = ''): string[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > most) {
-    say.error(most === 1 ? 'items must be a list of exactly one item id: a through study is of one item.' : `items must be a list of 1 to ${most} item ids.`)
+    say.error(`items must be a list of 1 to ${most} item ids${why}.`)
     return []
   }
   const found: string[] = []
@@ -225,15 +237,19 @@ const COMMON_KEYS = ['format', 'type', 'items', 'air', 'mesh', 'note']
 const FACE = /^([^\s/]+)\/([^\s/]+)\/(?:F\d{1,6}|@[A-Za-z_][A-Za-z0-9_.-]*)$/
 const BODY = /^[^\s/]{1,100}$/
 
-/** What the faces read so far say of the item and the body they are of. */
+/** What the faces read so far are held to: the parts and their bodies. */
 interface Faces {
-  item: string | null
-  body: string | null
-  /** The one face of another body that has been told. */
-  told: boolean
+  /** The parts, in the file's order; none when `items` cannot be read. */
+  items: string[]
+  /** The body of each part, where it is known. */
+  bodies: Record<string, string>
+  /** The parts a face of another body has been told of. */
+  told: Set<string>
   /** Which set each face is in, to say a face is in two. */
   seen: Map<string, string>
 }
+
+const orList = (names: string[]): string => (names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} or ${names.at(-1)!}`)
 
 const isLine = (value: unknown, most: number): value is string => typeof value === 'string' && value.length >= 1 && value.length <= most && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value)
 
@@ -243,17 +259,21 @@ function readFaces(value: unknown, at: string, set: string, faces: Faces, say: S
     return []
   }
   // With no item said right there is nothing to hold a ref to, and that has its own error.
-  if (faces.item === null) return []
+  if (faces.items.length === 0) return []
+  const first = faces.items[0]!
   const read: Ref[] = []
   for (const ref of value) {
     const found = typeof ref === 'string' ? FACE.exec(ref) : null
-    if (!found || found[1] !== faces.item) {
-      say.error(`${at}: ${JSON.stringify(ref)} is no face of ${faces.item}, such as "${faces.item}/${faces.body ?? 'air'}/F1".`)
+    if (!found || !faces.items.includes(found[1]!)) {
+      say.error(`${at}: ${JSON.stringify(ref)} is no face of ${orList(faces.items)}, such as "${first}/${faces.bodies[first] ?? 'air'}/F1".`)
       continue
     }
-    if (faces.body !== null && found[2] !== faces.body) {
-      if (!faces.told) say.error(`${at}: ${ref as string} is not of ${faces.body}, the study's body.`)
-      faces.told = true
+    const item = found[1]!
+    const body = faces.bodies[item]
+    if (body !== undefined && found[2] !== body) {
+      const whose = faces.items.length === 1 ? "the study's body" : `the body of ${item}`
+      if (!faces.told.has(item)) say.error(`${at}: ${ref as string} is not of ${body}, ${whose}.`)
+      faces.told.add(item)
       continue
     }
     const before = faces.seen.get(ref as string)
@@ -328,6 +348,68 @@ function holdOpenings(inlets: Opening[], outlets: Opening[], density: number, sa
   })
 }
 
+/** The air body of each part: one name for all, or an object naming each part's. Only those that read are kept. */
+function readBodies(value: unknown, items: string[], say: Say): Record<string, string> {
+  const bodies: Record<string, string> = {}
+  if (typeof value === 'string' && BODY.test(value)) {
+    for (const item of items) bodies[item] = value
+    return bodies
+  }
+  if (!isObject(value) || items.length < 2) {
+    say.error(
+      items.length < 2
+        ? 'body must be the name of a body of the item, the air\'s own shape, such as "air".'
+        : 'body must be the name of the air\'s body in every part, such as "air", or an object naming each part\'s, such as {"' +
+            items.map((item) => `${item}": "air`).join('", "') +
+            '"}.'
+    )
+    return bodies
+  }
+  for (const [item, body] of Object.entries(value)) {
+    if (!items.includes(item)) say.error(`body names ${item}, which is not in items.`)
+    else if (typeof body === 'string' && BODY.test(body)) bodies[item] = body
+    else say.error(`body.${item} must be the name of a body of ${item}, such as "air".`)
+  }
+  const missing = items.filter((item) => !Object.hasOwn(value, item))
+  if (missing.length > 0) say.error(`body must name the body of each part: ${orList(missing)} has none.`)
+  return bodies
+}
+
+/**
+ * The build each part's faces are of: a number for one part, or an object naming some or all parts. A part not named
+ * is null. Null as a whole when it cannot be read.
+ */
+function readBuilds(value: unknown, items: string[], say: Say): Record<string, number | null> | null {
+  const builds: Record<string, number | null> = Object.fromEntries(items.map((item) => [item, null]))
+  const whole = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 1
+  if (value === undefined || value === null) return builds
+  if (!isObject(value)) {
+    if (items.length > 1) {
+      say.error(`of_build must name the build of each part, such as {${items.map((item, i) => `"${item}": ${i === 0 ? 12 : 4}`).join(', ')}}: with several parts a number does not say whose it is.`)
+      return null
+    }
+    if (!whole(value)) {
+      say.error('of_build must be a whole number of at least 1.')
+      return null
+    }
+    if (items.length === 1) builds[items[0]!] = value
+    return builds
+  }
+  let ok = true
+  for (const [item, built] of Object.entries(value)) {
+    if (!items.includes(item)) {
+      say.error(`of_build names ${item}, which is not in items.`)
+      ok = false
+    } else if (built === null) continue
+    else if (whole(built)) builds[item] = built
+    else {
+      say.error(`of_build.${item} must be a whole number of at least 1.`)
+      ok = false
+    }
+  }
+  return ok ? builds : null
+}
+
 /** What a flow.json says, and what is wrong with it. `text` is the file's, or null when there is none. */
 export function readFlow(text: string | null): { flow: Flow | null; problems: BuildProblem[] } {
   const problems: BuildProblem[] = []
@@ -356,7 +438,7 @@ export function readFlow(text: string | null): { flow: Flow | null; problems: Bu
   // A key of the other type is no unknown key: it is refused, saying whose it is.
   for (const key of other) if (file[key] !== undefined) say.error(`${key} belongs to a study of type "${type === 'outside' ? 'through' : 'outside'}"; this one is ${type}.`)
 
-  const items = readItems(file.items, say, type === 'through' ? 1 : MOST_ITEMS)
+  const items = type === 'through' ? readItems(file.items, say, MOST_PARTS, ': a study through joins the air of at most 4 parts') : readItems(file.items, say)
   const air = readAir(file.air, say)
   let mesh: MeshName = 'quick'
   if (file.mesh !== undefined) {
@@ -369,21 +451,29 @@ export function readFlow(text: string | null): { flow: Flow | null; problems: Bu
   const noted = typeof note === 'string' ? { note } : {}
 
   if (type === 'through') {
-    const item = items.length === 1 ? items[0]! : null
-    let body: string | null = null
-    if (typeof file.body === 'string' && BODY.test(file.body)) body = file.body
-    else say.error('body must be the name of a body of the item, the air\'s own shape, such as "air".')
-    const { of_build } = file
-    const built = of_build === undefined || of_build === null ? null : of_build
-    if (built !== null && !(Number.isSafeInteger(built) && (built as number) >= 1)) say.error('of_build must be a whole number of at least 1.')
-    const faces: Faces = { item, body, told: false, seen: new Map() }
+    const bodies = readBodies(file.body, items, say)
+    const builds = readBuilds(file.of_build, items, say)
+    const faces: Faces = { items, bodies, told: new Set(), seen: new Map() }
     const names = new Set<string>()
     const inlets = readOpenings(file.inlets, 'inlets', faces, names, say)
     const outlets = readOpenings(file.outlets, 'outlets', faces, names, say)
     holdOpenings(inlets, outlets, air.density, say)
-    if (built === null && item !== null) say.warning(`no of_build: tunel took the build of ${item} it first solves as the build these faces are of.`)
-    if (failed) return { flow: null, problems }
-    return { flow: { type: 'through', items, body: body!, of_build: built as number | null, inlets, outlets, air, mesh, ...noted }, problems }
+    if (builds !== null) {
+      for (const item of items) {
+        if (builds[item] !== null) continue
+        say.warning(
+          items.length === 1
+            ? `no of_build: tunel took the build of ${item} it first solves as the build these faces are of.`
+            : `no of_build for ${item}: tunel took the build of ${item} it first solves as the build its faces are of.`
+        )
+      }
+    }
+    if (failed || builds === null) return { flow: null, problems }
+    const first = items[0]!
+    return {
+      flow: { type: 'through', items, body: bodies[first]!, bodies, of_build: builds[first]!, builds, inlets, outlets, air, mesh, ...noted },
+      problems
+    }
   }
 
   const ground = readGround(file.ground, say)
@@ -410,18 +500,23 @@ export function template(items: string[]): string {
 }
 
 /**
- * A flow.json for a new through study of one part: the air's body is `air`, its faces numbered from 1 for the person or
- * Claude to put right by naming the real ones, and the build the faces are of is the part's newest, where there is one.
+ * A flow.json for a new through study of parts: the air's body is `air` in each, its faces numbered from 1 for the person
+ * or Claude to put right by naming the real ones, in at the first part and out at the last, and the build the faces of
+ * each part are of is its newest, where it has one. `builds` is by part.
  */
-export function throughTemplate(item: string, ofBuild: number | null): string {
+export function throughTemplate(items: string[], builds: Record<string, number | null>): string {
+  const first = items[0]!
+  const last = items.at(-1)!
+  const known = items.filter((id) => builds[id] != null)
+  const ofBuild = items.length === 1 ? (builds[first] == null ? {} : { of_build: builds[first] }) : known.length === 0 ? {} : { of_build: Object.fromEntries(known.map((id) => [id, builds[id]])) }
   const file = {
     format: 1,
     type: 'through',
-    items: [item],
+    items,
     body: 'air',
-    ...(ofBuild === null ? {} : { of_build: ofBuild }),
-    inlets: [{ name: 'in', faces: [`${item}/air/F1`], speed_ms: 5 }],
-    outlets: [{ name: 'out', faces: [`${item}/air/F2`], pressure_pa: 0 }],
+    ...ofBuild,
+    inlets: [{ name: 'in', faces: [`${first}/air/F1`], speed_ms: 5 }],
+    outlets: [{ name: 'out', faces: [`${last}/air/F2`], pressure_pa: 0 }],
     air: { ...AIR },
     mesh: 'quick',
     note: ''

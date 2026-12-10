@@ -11,7 +11,8 @@ It adds one kind of item, the flow study. A study names one or more torno parts.
 and the parts stand where they do in the Assembly.
 
 A study is of one of two kinds. An outside study is the air round the parts. A study of air through a part sends air
-through the inside of one part, such as a duct or a manifold, and says how much pressure it loses. Either is steady, at
+through the inside of a part, such as a duct or a manifold, or of a few parts one after another, and says how much
+pressure it loses. Either is steady, at
 speeds the air can be taken as incompressible. tunel does not model wheels that turn, fans or heat.
 
 ## What it needs
@@ -122,7 +123,8 @@ model (`in`, `out_left` and `out_right`) so that a rebuild never loses them.
    }
    ```
 
-   - `items` is exactly one torno part. `body` is the part's body that is the air.
+   - `items` is the torno part, or up to 4 parts whose air runs from one into the next (see "Two parts, one air"
+     below). `body` is the part's body that is the air.
    - Each opening has a name and its faces, as a face number (`manifold/air/F4`) or a tag (`manifold/air/@in`). A face
      is in one opening only. An inlet may have up to 32 faces.
    - Each opening gives one number. An inlet gives `speed_ms` (the speed of the air coming in, at most 102), or
@@ -157,6 +159,37 @@ The panel also says how far to trust the result:
 The Cut and the probe work as they do outside, but the pressure is in pascals, gauge, and there is no pressure
 coefficient. The Cut also cuts the part's wall, so you can see the plane inside it (see "Seeing the air"). A study of air through a part is out of date only when its part has been built since. Moving the part
 changes nothing.
+
+### Two parts, one air
+
+Air often runs through more than one part: a box, then a pipe. Name both in `items`, in the order the air meets them,
+and tunel joins their air bodies as the parts stand in the Assembly. You need no part that holds the two together.
+
+```json
+{
+  "format": 1,
+  "type": "through",
+  "items": ["box", "pipe"],
+  "body": "air",
+  "of_build": { "box": 12, "pipe": 4 },
+  "inlets": [{ "name": "in", "faces": ["box/air/@in"], "speed_ms": 6 }],
+  "outlets": [{ "name": "out", "faces": ["pipe/air/@out"], "pressure_pa": 0 }],
+  "mesh": "quick"
+}
+```
+
+- Up to 4 parts. Each needs an air body. `body` is one name for all of them, or one for each part where they differ:
+  `{ "box": "air", "pipe": "bore" }`.
+- `of_build` names the build of each part its faces were read from. A part you leave out takes the first build that is
+  solved.
+- An opening can be a face of any of the parts. A face where two parts meet is inside the air, so it can be no opening.
+- The air bodies must meet over a face. A gap, or parts that touch only at an edge, fails before anything is meshed and
+  says which two and how far apart they are. They may overlap by a sliver of up to 0.5 mm. More than that fails too, with
+  the volume they share. Move a part in the Assembly and save again.
+- The study is out of date when either part has been built since, or when one has moved against the other. Moving both
+  together changes nothing.
+- The skin you see is the joined air. The Result panel adds a row for each place two parts meet: the flow from the first
+  into the second, and the pressure there.
 
 ## Seeing the air
 

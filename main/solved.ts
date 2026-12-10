@@ -5,9 +5,9 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BuildRecord, Frame, ItemInfo, ProjectRef, Vec3 } from '@molda/sdk'
 import type { TunelCtx } from './context'
-import { type Stand, standsApart } from './frames'
+import { partsApart, type Stand, standsApart } from './frames'
 import type { JobOpening } from './faces'
-import type { Forces, OpeningResult, Result, ThroughResult } from './protocol'
+import type { Forces, Matrix, MeetResult, OpeningResult, Result, ThroughResult } from './protocol'
 import { capped } from './words'
 
 /** More records than the app keeps of an item, so that all of them are asked for. */
@@ -152,18 +152,32 @@ export interface OpeningPlace {
 export interface SolvedThrough {
   type: typeof THROUGH_ID
   result: KeptThrough
-  /** The build of the part that was solved, by id. */
+  /** The build of each part that was solved, by id, the first's first. */
   parts: Record<string, number>
+  /** Where each opening was, in the first part's frame. */
   places: OpeningPlace[]
+  /** Of several parts, where each stood when it was solved, the first's first; one part has none, since it stands anywhere. */
+  frames?: Record<string, Frame>
 }
 
-/** Where an opening of the job is: the area-weighted middle of its faces, and their normal where all are flat and agree. */
-export function placeOf(opening: JobOpening): OpeningPlace {
-  const area = opening.faces.reduce((sum, face) => sum + face.area, 0)
-  const centre = [0, 1, 2].map((k) => opening.faces.reduce((sum, face) => sum + face.centre[k]! * face.area, 0) / area + 0) as Vec3
+/** A point (with `at` 1) or a way (with 0) of a part's frame, in the first part's, by the part's row-major matrix. */
+const moved = (matrix: Matrix | undefined, v: Vec3, at: 0 | 1): Vec3 =>
+  matrix === undefined ? v : ([0, 1, 2].map((r) => matrix[r * 4]! * v[0] + matrix[r * 4 + 1]! * v[1] + matrix[r * 4 + 2]! * v[2] + at * matrix[r * 4 + 3]! + 0) as Vec3)
+
+/**
+ * Where an opening of the job is: the area-weighted middle of its faces, and their normal where all are flat and agree.
+ * Of several parts, each face is first taken from its part's frame into the first's by `matrices`, by part.
+ */
+export function placeOf(opening: JobOpening, matrices?: Record<string, Matrix>): OpeningPlace {
+  const faces = opening.faces.map((face) => {
+    const matrix = face.item === undefined ? undefined : matrices?.[face.item]
+    return { area: face.area, centre: moved(matrix, face.centre, 1), normal: face.normal === null ? null : moved(matrix, face.normal, 0) }
+  })
+  const area = faces.reduce((sum, face) => sum + face.area, 0)
+  const centre = [0, 1, 2].map((k) => faces.reduce((sum, face) => sum + face.centre[k]! * face.area, 0) / area + 0) as Vec3
   let normal: Vec3 | null = null
-  if (opening.faces.every((face) => face.normal !== null)) {
-    const sum = [0, 1, 2].map((k) => opening.faces.reduce((total, face) => total + face.normal![k]! * face.area, 0))
+  if (faces.every((face) => face.normal !== null)) {
+    const sum = [0, 1, 2].map((k) => faces.reduce((total, face) => total + face.normal![k]! * face.area, 0))
     const length = Math.hypot(...sum)
     // Faces that face apart have no one way: under half of the area's worth is none.
     if (length >= 0.5 * area) normal = sum.map((n) => n / length + 0) as Vec3
@@ -171,10 +185,15 @@ export function placeOf(opening: JobOpening): OpeningPlace {
   return { name: opening.name, kind: opening.kind, area_mm2: area, centre, normal }
 }
 
-/** What the build keeps in its record. It is small: a handful of openings. */
-export function dataThrough(result: ThroughResult, parts: Record<string, number>, places: OpeningPlace[]): SolvedThrough {
+/** What the build keeps in its record. It is small: a handful of openings, and of several parts where each stood. */
+export function dataThrough(result: ThroughResult, parts: Record<string, number>, places: OpeningPlace[], frames?: Record<string, Frame>): SolvedThrough {
   const { ramp: _ramp, ...kept } = result
-  return { type: THROUGH_ID, result: kept, parts, places }
+  return { type: THROUGH_ID, result: kept, parts, places, ...(frames === undefined ? {} : { frames }) }
+}
+
+const isMeet = (value: unknown): value is MeetResult => {
+  const one = value as Partial<MeetResult> | null | undefined
+  return typeof one?.a === 'string' && typeof one.b === 'string' && isNumber(one.area_mm2) && isNumber(one.flow_m3s) && isNumber(one.pressure_pa) && isNumber(one.total_pa)
 }
 
 const isOpeningResult = (value: unknown): value is OpeningResult => {
@@ -224,7 +243,8 @@ function isThroughResult(value: unknown): value is KeptThrough {
     isNumber(air.cp_min) &&
     isNumber(air.cp_max) &&
     isNumber(result.lines?.count) &&
-    isNumber(result.lines?.points)
+    isNumber(result.lines?.points) &&
+    (result.meets === undefined || (Array.isArray(result.meets) && result.meets.every(isMeet)))
   )
 }
 
@@ -232,17 +252,27 @@ export function throughOf(record: BuildRecord | undefined): SolvedThrough | null
   const data = record?.data as Partial<SolvedThrough> | undefined
   if (data?.type !== THROUGH_ID || !isThroughResult(data.result) || !data.parts || !Array.isArray(data.places)) return null
   if (!Object.values(data.parts).every(isNumber)) return null
+  if (data.frames !== undefined && (typeof data.frames !== 'object' || data.frames === null || !Object.values(data.frames).every(isFrame))) return null
   const placed = data.places.every((one) => typeof one?.name === 'string' && (one.kind === 'inlet' || one.kind === 'outlet') && isNumber(one.area_mm2) && isVec3(one.centre) && (one.normal === null || isVec3(one.normal)))
-  return placed ? { type: THROUGH_ID, result: capped(data.result), parts: data.parts, places: data.places } : null
+  if (!placed) return null
+  return { type: THROUGH_ID, result: capped(data.result), parts: data.parts, places: data.places, ...(data.frames === undefined ? {} : { frames: data.frames }) }
 }
 
 /**
- * Why a through study's newest good build is not of the project as it is, in words; null while it is. Only a part that
- * built since counts (`BuildState.behind`): the air through a part is the same wherever the part stands.
+ * Why a through study's newest good build is not of the project as it is, in words; null while it is. A part that built
+ * since counts (`BuildState.behind`). The air through one part is the same wherever the part stands; of several parts,
+ * one moved against another, or no longer placed, counts too, and a move of them all together does not.
  */
-export function outOfDateThrough(ctx: TunelCtx, project: ProjectRef, study: string): string | null {
+export function outOfDateThrough(ctx: TunelCtx, project: ProjectRef, study: string, solved?: SolvedThrough | null): string | null {
+  const reasons: string[] = []
   const behind = ctx.host.builds.state(project, study).behind ?? []
-  return behind.length === 0 ? null : `${behind.join(', ')} built since`
+  if (behind.length > 0) reasons.push(`${behind.join(', ')} built since`)
+  if (solved?.frames) {
+    const { frames, missing } = framesOf(ctx, project, Object.keys(solved.frames))
+    if (missing.length > 0) reasons.push(`${missing.join(', ')} not placed now`)
+    else if (partsApart(solved.frames, frames)) reasons.push('an item moved')
+  }
+  return reasons.length === 0 ? null : reasons.join('; ')
 }
 
 /** `result.json` of a through build's folder, whole, the colours' ramp included; null when it is not there or is no result. */

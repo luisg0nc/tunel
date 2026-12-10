@@ -5,7 +5,7 @@ description: How to find out with tunel how much drag, lift or downforce one or 
 
 # Flow studies with tunel
 
-A flow study is an item that puts torno parts in a wind tunnel on this computer, or sends air through one part. The
+A flow study is an item that puts torno parts in a wind tunnel on this computer, or sends air through parts. The
 first kind is the air round a thing, an outside study, and it is what most of this page is about. "Flow through a part"
 is the second kind.
 
@@ -132,7 +132,8 @@ like, and prefer to build both on the same mesh.
 
 ## Flow through a part
 
-A through study sends air through the inside of one torno part, such as a duct, a manifold, a pipe or a shroud. It
+A through study sends air through the inside of a torno part, such as a duct, a manifold, a pipe or a shroud, or of up
+to 4 parts the air runs through one after another. It
 answers how much pressure the air loses between the inlets and the outlets, how the flow splits between the outlets,
 and the pressure and speed at each opening. It also draws the pressure on the walls. Say "air through a part" to the
 person, not "type through".
@@ -174,9 +175,9 @@ inlet at 5 m/s on `F1` and one outlet at 0 Pa on `F2`. Change it to the real fac
 
 | Key | What it takes |
 | --- | --- |
-| `items` | exactly one torno part id |
-| `body` | the part's body that is the air, `air` unless the model says otherwise |
-| `of_build` | the build of the part that all the face refs were read from. Leave it out and tunel takes the first build it solves |
+| `items` | 1 to 4 torno part ids, in the order the air meets them (see "Air through several parts") |
+| `body` | the part's body that is the air, `air` unless the model says otherwise. Of several parts, one name for all, or an object with each part's |
+| `of_build` | the build of the part that all the face refs were read from. Leave it out and tunel takes the first build it solves. Of several parts, an object with each part's build, such as `{ "box": 12, "pipe": 4 }` |
 | `inlets`, `outlets` | 1 to 8 each. Each has a `name` (one line, up to 40 characters, not used twice), `faces` (1 to 32 refs, each in one opening only) and exactly one number |
 | `mesh`, `air`, `note` | as for an outside study |
 
@@ -196,7 +197,22 @@ speed over 102, a pressure well over the lowest outlet pressure, or a flow over 
 a speed or a flow at the inlet and a pressure of 0 at the outlets for the usual question, how much is lost. Use a
 pressure at the inlet and at the outlets to ask how much air a given pressure moves.
 
-**A lost face.** All the faces of a study are of one build (`of_build`). When an edit of the part leaves a face with no
+**Air through several parts.** When the air runs from one part into another (a box into a pipe, a pipe into a bend),
+name each part in `items`, in the order the air meets them, up to 4. tunel joins their air bodies as the parts stand in
+the Assembly. Never make a torno part that joins or holds the others to study them together: it copies their shapes,
+falls out of date with them, and is not needed. Make the study with `input` `{ "items": ["box", "pipe"], "type":
+"through" }`; the starter has its inlet on the first part and its outlet on the last.
+
+- An opening can be a face of any of the parts: `pipe/air/@out`. A face where two parts meet is inside the air, and the
+  build fails if an opening names one.
+- The air bodies must meet over a face. Before anything is meshed, tunel fails with the two parts and the gap where they
+  do not touch, or with the volume they share where they overlap by more than 0.5 mm. Look at the Assembly with
+  `mcp__molda__look`, and ask the person before you move a part.
+- The result adds, for each two parts that meet, the flow from the first into the second and the pressure there.
+- The study is out of date when a part has been built since or moved against another. Moving them all together changes
+  nothing.
+
+**A lost face.** All the faces of a study are of one build (`of_build`), one for each part. When an edit of the part leaves a face with no
 like in a newer build, the study fails and says which opening it was on. Look at the part's new build, name the face
 again from what it is now, and set `of_build` to that build, rewriting every face, not only the lost one. With tags this
 does not happen. Ask the person if you can't tell which face is meant.

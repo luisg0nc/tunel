@@ -13,18 +13,20 @@ export const TORNO_MS = 60_000
 export type { JobFace, JobOpening }
 
 /**
- * The job's openings, each with its faces by their refs on `build`. `carried` says where each face of flow.json is on
- * that build. A face torno does not know, or one that two openings come to, fails the build in words.
+ * The job's openings, each with its faces by their refs on the build solved of their part: `build` for a study of one
+ * part, or by part for several. `carried` says where each face of flow.json is on that build. A face torno does not know,
+ * or one that two openings come to, fails the build in words. Of several parts each face says which it is of.
  */
 export async function openingsFor(
   torno: TornoApi,
   project: ProjectRef,
-  build: number,
+  build: number | Record<string, number>,
   flow: ThroughFlow,
   carried: Record<Ref, Ref>,
   signal: AbortSignal
 ): Promise<{ openings: JobOpening[] } | { failed: string }> {
-  const item = flow.items[0]!
+  const several = flow.items.length > 1
+  const builds: Record<string, number> = typeof build === 'number' ? { [flow.items[0]!]: build } : build
   const faces = new Map<Ref, JobFace>()
   /** Which opening each face of this build is in, for the one that takes it second. */
   const taken = new Map<Ref, string>()
@@ -34,14 +36,16 @@ export async function openingsFor(
     for (const [opening, kind] of list) {
       const own: JobFace[] = []
       for (const ref of new Set(opening.faces.map((one) => carried[one]!))) {
+        const item = ref.slice(0, ref.indexOf('/'))
+        const of = builds[item]!
         const before = taken.get(ref)
-        if (before !== undefined && before !== `${kind} "${opening.name}"`) return { failed: `The ${before} and the ${kind} "${opening.name}" are both ${ref} on ${item} #${build}: a face is in one opening only.` }
+        if (before !== undefined && before !== `${kind} "${opening.name}"`) return { failed: `The ${before} and the ${kind} "${opening.name}" are both ${ref} on ${item} #${of}: a face is in one opening only.` }
         taken.set(ref, `${kind} "${opening.name}"`)
         if (!faces.has(ref)) {
-          const told = await torno.face(project, ref, { build, signal: AbortSignal.any([signal, AbortSignal.timeout(TORNO_MS)]) })
-          if (!told) return { failed: `The ${kind} "${opening.name}" names ${ref}, which is not a face of ${item} #${build}.` }
+          const told = await torno.face(project, ref, { build: of, signal: AbortSignal.any([signal, AbortSignal.timeout(TORNO_MS)]) })
+          if (!told) return { failed: `The ${kind} "${opening.name}" names ${ref}, which is not a face of ${item} #${of}.` }
           const { area, centre, normal, box } = told
-          faces.set(ref, { ref, area, centre, normal: normal ?? null, ...(normal ? {} : { box }) })
+          faces.set(ref, { ref, ...(several ? { item } : {}), area, centre, normal: normal ?? null, ...(normal ? {} : { box }) })
         }
         own.push(faces.get(ref)!)
       }

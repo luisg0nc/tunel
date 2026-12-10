@@ -4,7 +4,7 @@ import copy
 
 import pytest
 
-from conftest import IDENTITY, a_job, a_through_job
+from conftest import IDENTITY, SHIFTED, a_job, a_parts_job, a_through_job
 from tunel_kernel.events import EngineError
 from tunel_kernel.job import read
 
@@ -35,6 +35,32 @@ def test_a_through_job_reads(write_job):
     face = inlet.faces[0]
     assert (face.ref, face.area, face.centre, face.normal, face.box) == ("duct/air/F1", 1600, (0, 20, 20), (-1, 0, 0), None)
     assert job.inlets == (inlet,) and job.outlets == (outlet,)
+
+
+def test_a_job_of_several_parts_reads_each_with_its_matrix_and_each_face_with_its_part(write_job):
+    job = read(write_job(a_parts_job()))
+    assert [item.id for item in job.items] == ["duct", "pipe"]
+    assert job.items[1].matrix[0, 3] == 200
+    inlet, outlet = job.openings
+    # A face that names no item is of the first.
+    assert inlet.faces[0].item == "duct" and outlet.faces[0].item == "pipe"
+
+
+def test_a_face_of_a_part_the_study_has_not_is_refused(write_job):
+    job = a_parts_job()
+    job["openings"][1]["faces"][0]["item"] = "hose"
+    error = refused(write_job, job)
+    assert error.code == "job" and "openings[1].faces[0].item" in error.message and "hose" in error.message, error.message
+
+
+def test_four_parts_read_and_five_are_too_many(write_job):
+    four = a_parts_job()
+    four["items"] += [{"id": f"more{i}", "step": f"/m{i}.step", "matrix": SHIFTED} for i in range(2)]
+    assert len(read(write_job(four)).items) == 4
+    five = copy.deepcopy(four)
+    five["items"].append({"id": "more9", "step": "/m9.step", "matrix": SHIFTED})
+    error = refused(write_job, five)
+    assert "5 items" in error.message and "1 to 4" in error.message, error.message
 
 
 def test_an_outside_job_has_no_openings(write_job):
@@ -87,8 +113,10 @@ def test_an_outlet_may_give_a_flow_where_the_inlet_gives_a_pressure(write_job):
         (opened(o1={"faces": [{"ref": "duct/air/F1", "area": 1600, "centre": [0, 20, 20], "normal": [-1, 0, 0]}]}), "duct/air/F1"),
         (opened(o0={"kind": "outlet", "speed_ms": None, "pressure_pa": 0}), "inlets"),
         (opened(o1={"kind": "inlet"}), "outlets"),
-        (a_through_job(items=[{"id": "duct", "step": "/d.step", "matrix": IDENTITY}, {"id": "pipe", "step": "/p.step", "matrix": IDENTITY}]), "items"),
+        (a_through_job(items=[{"id": f"part{i}", "step": f"/p{i}.step", "matrix": IDENTITY} for i in range(5)]), "items"),
         (a_through_job(items=[{"id": "duct", "step": "/d.step", "matrix": [1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]}]), "items[0].matrix"),
+        (a_parts_job(items=[{"id": "duct", "step": "/d.step", "matrix": IDENTITY}, {"id": "pipe", "step": "/p.step", "matrix": [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]}]), "items[1].matrix"),
+        (a_parts_job(items=[{"id": "duct", "step": "/d.step", "matrix": IDENTITY}, {"id": "duct", "step": "/p.step", "matrix": SHIFTED}]), "items[1].id"),
         (a_through_job(wind={"speed_ms": 6, "direction": [-1, 0, 0], "ahead": [1, 0, 0]}), "wind"),
         (a_through_job(ground=None), "ground"),
         (a_through_job(up=[0, 0, 1]), "up"),

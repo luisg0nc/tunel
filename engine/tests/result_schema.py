@@ -116,15 +116,27 @@ def _lines(lines):
 OPENING_KEYS = {"name", "kind", "area_mm2", "flow_m3s", "speed_ms", "pressure_pa", "total_pa", "back_share"}
 
 
-def check_through(result, openings):
+MEET_KEYS = {"a", "b", "area_mm2", "flow_m3s", "pressure_pa", "total_pa"}
+
+
+def check_through(result, openings, meets=None):
     """A through study's result, `openings` being the (name, kind) of each, in the job's order. The same three keys may
-    be null: none of a through result's own may."""
+    be null: none of a through result's own may. Of several parts, `meets` is the (a, b) of each two that meet, and the
+    result says each; of one part it has no `meets`."""
     _keys(
         result,
         {"protocol", "type", "settled", "residuals", "drop_moved", "iterations", "mesh", "openings", "drop_pa", "split",
-         "pressure", "speed_max_ms", "reynolds", "ramp", "seconds", "versions", "friction", "air", "lines"},
+         "pressure", "speed_max_ms", "reynolds", "ramp", "seconds", "versions", "friction", "air", "lines"}
+        | ({"meets"} if meets is not None else set()),
         "result",
     )
+    if meets is not None:
+        assert [(m["a"], m["b"]) for m in result["meets"]] == list(meets)
+        for i, meet in enumerate(result["meets"]):
+            _keys(meet, MEET_KEYS, f"meets[{i}]")
+            for key in MEET_KEYS - {"a", "b"}:
+                _number(meet[key], f"meets[{i}].{key}")
+            assert meet["area_mm2"] > 0
     assert result["protocol"] == 1 and result["type"] == "through"
     assert result["settled"] in ("settled", "nearly", "not settled")
     _keys(result["residuals"], {"p", "U", "k", "omega"}, "residuals")

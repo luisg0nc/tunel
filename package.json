@@ -1,7 +1,7 @@
 {
   "name": "molda-toolkit-tunel",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.3.0",
   "license": "Apache-2.0",
   "description": "tunel for MOLDA: flow studies of torno parts, meshed with gmsh and solved with OpenFOAM",
   "type": "module",

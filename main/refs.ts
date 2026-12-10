@@ -5,6 +5,10 @@
 // ref that is new or renamed starts from `of_build`, or with none from `first`, the build the faces were first taken to
 // be of; a changed `of_build` starts them all again. flow.json is never written. A face with no like is lost: nothing
 // is chosen in its place, and `of` does not move.
+//
+// A study through several parts carries each part's faces apart, from that part's own build, and keeps them in a file of
+// the part's, `refs.<part>.json`. The first part's starts from `refs.json` where it has none yet, so that a study of one
+// part that is given a second keeps where its faces got to.
 
 import { randomBytes } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -60,19 +64,25 @@ async function keep(file: string, kept: Kept): Promise<void> {
   }
 }
 
-/** The study's faces on build `to` of its part. */
+/** The file a part's faces are kept in: `refs.json` for a study of one part, `refs.<part>.json` of several. */
+export const refsFileOf = (flow: ThroughFlow, part: string): string => (flow.items.length === 1 ? FILE : `refs.${part}.json`)
+
+/** The study's faces of one of its parts, the first by default, on build `to` of that part. */
 export async function carried(
   ctx: TunelCtx,
   project: ProjectRef,
   flow: ThroughFlow,
   item: ItemInfo,
   to: CheckBuild,
-  { signal }: { signal: AbortSignal }
+  { signal }: { signal: AbortSignal },
+  part: string = flow.items[0]!
 ): Promise<Carried> {
-  const file = join(await ctx.host.storage.dir(project, item.id), FILE)
-  const refs = studyRefs(flow)
+  const dir = await ctx.host.storage.dir(project, item.id)
+  const file = join(dir, refsFileOf(flow, part))
+  const refs = studyRefs(flow).filter((ref) => ref.startsWith(`${part}/`))
   let kept = await keptIn(file)
-  const first = flow.of_build ?? kept?.first ?? to.number
+  if (kept === null && file !== join(dir, FILE) && part === flow.items[0]) kept = await keptIn(join(dir, FILE))
+  const first = flow.builds[part] ?? kept?.first ?? to.number
   if (kept?.first !== first) {
     kept = { first, of: first, faces: Object.fromEntries(refs.map((ref) => [ref, ref])) }
     await keep(file, kept)
@@ -88,7 +98,7 @@ export async function carried(
     .map((build) => ({ build, named: refs.filter((ref) => from[ref] === build) }))
     .filter(({ named }) => named.length > 0)
   // torno answers null for every ref of a build it no longer has: that is said as what it is.
-  const gone = steps.find(({ build }) => ctx.host.builds.out(project, flow.items[0]!, build) === null)
+  const gone = steps.find(({ build }) => ctx.host.builds.out(project, part, build) === null)
   if (gone) return { faces: Object.fromEntries(refs.map((ref) => [ref, null])), were, from, first, gone: gone.build }
 
   const faces: Record<Ref, Ref | null> = { ...were }
