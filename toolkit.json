@@ -13,7 +13,7 @@
   "skill": "skill",
   "container": {
     "image": "ghcr.io/luisg0nc/tunel-engine",
-    "digests": { "linux/amd64": "sha256:0000000000000000000000000000000000000000000000000000000000000000" },
-    "megabytes": 650
+    "digests": { "linux/amd64": "sha256:751ceba8a17e393c976cc7a7d2b9154efa4a16174517cb1ebf5c4967b0bbaba9" },
+    "megabytes": 634
   }
 }
