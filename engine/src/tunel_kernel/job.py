@@ -19,6 +19,9 @@ Vec3 = tuple[float, float, float]
 MESHES = ("quick", "normal", "fine")
 TYPES = ("outside", "through")
 MOST_ITEMS = 16
+#: Of a through study, the parts whose air is joined into one: every pair of them is checked before the mesh, and each
+#: place where two meet is measured at each iteration.
+MOST_PARTS = 4
 #: Of a through study: the inlets and the outlets, each 1 to this many, a name of 1 to `NAME_LONGEST` characters,
 #: and 1 to `MOST_FACES` faces to an opening.
 MOST_OPENINGS = 8
@@ -77,7 +80,7 @@ class Reference:
 
 @dataclass(frozen=True)
 class Face:
-    """One face of the body an opening is made of, as torno answers it: in the item's millimetres."""
+    """One face of the body an opening is made of, as torno answers it: in the millimetres of its item."""
 
     ref: str
     #: mm².
@@ -88,6 +91,8 @@ class Face:
     normal: Vec3 | None
     #: The lowest and highest corner of a face that is no plane, else None.
     box: tuple[Vec3, Vec3] | None
+    #: The id of the item the face is of: the first where the job names none.
+    item: str = ""
 
 
 @dataclass(frozen=True)
@@ -236,11 +241,11 @@ def _matrix(reader: _Reader) -> np.ndarray:
     return matrix
 
 
-def _items(reader: _Reader) -> tuple[Item, ...]:
+def _items(reader: _Reader, most: int = MOST_ITEMS, of: str = "a study") -> tuple[Item, ...]:
     value = reader.get("items")
-    if not isinstance(value, list) or not 1 <= len(value) <= MOST_ITEMS:
+    if not isinstance(value, list) or not 1 <= len(value) <= most:
         count = len(value) if isinstance(value, list) else "no list of"
-        raise _bad(f"job.json: items has {count} items, and a study has 1 to {MOST_ITEMS}")
+        raise _bad(f"job.json: items has {count} items, and {of} has 1 to {most}")
     items: list[Item] = []
     for i, raw in enumerate(value):
         item = _Reader(raw, f"items[{i}]")
@@ -332,8 +337,13 @@ def _outside(job: _Reader, mesh: str) -> Job:
     return read_job
 
 
-def _face(reader: _Reader) -> Face:
+def _face(reader: _Reader, items: tuple[Item, ...]) -> Face:
     ref = reader.text("ref")
+    item = items[0].id
+    if "item" in reader.value:
+        item = reader.text("item") or ""
+        if all(item != one.id for one in items):
+            raise _bad(f"job.json: {reader.name('item')} is {item!r}, which is no item of the job")
     area = reader.number("area", above=0)
     centre = reader.three("centre")
     normal = None if reader.get("normal") is None else reader.unit("normal")
@@ -344,10 +354,10 @@ def _face(reader: _Reader) -> Face:
         if any(a > b for a, b in zip(low, high)):
             raise _bad(f"job.json: {boxed.path}.min is above its max")
         box = (low, high)
-    return Face(ref, area, centre, normal, box)
+    return Face(ref, area, centre, normal, box, item)
 
 
-def _opening(reader: _Reader) -> Opening:
+def _opening(reader: _Reader, items: tuple[Item, ...]) -> Opening:
     name = reader.get("name")
     if not isinstance(name, str) or not 1 <= len(name) <= NAME_LONGEST:
         raise _bad(f"job.json: {reader.name('name')} is not a name of 1 to {NAME_LONGEST} characters")
@@ -367,7 +377,7 @@ def _opening(reader: _Reader) -> Opening:
     if not isinstance(faces, list) or not 1 <= len(faces) <= MOST_FACES:
         count = len(faces) if isinstance(faces, list) else "no list of"
         raise _bad(f"job.json: {reader.name('faces')} has {count} faces, and an opening has 1 to {MOST_FACES}")
-    read_faces = tuple(_face(_Reader(raw, f"{reader.name('faces')}[{i}]")) for i, raw in enumerate(faces))
+    read_faces = tuple(_face(_Reader(raw, f"{reader.name('faces')}[{i}]"), items) for i, raw in enumerate(faces))
     if speed is not None:
         _too_fast(speed, f"The air at {name}")
     return Opening(name, kind, speed, flow, pressure, read_faces)
@@ -390,15 +400,13 @@ def _inlets_too_fast(openings: tuple[Opening, ...], density: float) -> None:
 
 
 def _through(job: _Reader, mesh: str) -> Job:
-    items = _items(job)
-    if len(items) != 1:
-        raise _bad(f"job.json: items has {len(items)} items, and a study of flow through has one")
+    items = _items(job, MOST_PARTS, "a study of flow through")
     if not np.allclose(items[0].matrix, np.eye(4), atol=RIGID_SLACK):
-        raise _bad("job.json: items[0].matrix is not the identity, and a study of flow through is in the item's own frame")
+        raise _bad("job.json: items[0].matrix is not the identity, and a study of flow through is in the first item's own frame")
     raw = job.get("openings")
     if not isinstance(raw, list):
         raise _bad("job.json: openings is not a list")
-    openings = tuple(_opening(_Reader(value, f"openings[{i}]")) for i, value in enumerate(raw))
+    openings = tuple(_opening(_Reader(value, f"openings[{i}]"), items) for i, value in enumerate(raw))
     for kind in ("inlet", "outlet"):
         count = sum(o.kind == kind for o in openings)
         if not 1 <= count <= MOST_OPENINGS:

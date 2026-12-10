@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+#: 200 mm along x.
+SHIFTED = [1, 0, 0, 200, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
 
 def a_job(**changes):
@@ -95,6 +97,21 @@ def a_through_job(**changes):
              "faces": [{"ref": "duct/air/F2", "area": 1600, "centre": [200, 20, 20], "normal": [1, 0, 0]}]},
         ],
     }
+    job = copy.deepcopy(job)
+    job.update(copy.deepcopy(changes))
+    return job
+
+
+def a_parts_job(**changes):
+    """A through job of two parts that read: the duct of `a_through_job`, and a pipe like it 200 mm on along x, whose own
+    far end is the outlet. The inlet's face names no item, so it is the first's."""
+    job = a_through_job(
+        items=[
+            {"id": "duct", "step": "/abs/duct.step", "matrix": list(IDENTITY)},
+            {"id": "pipe", "step": "/abs/pipe.step", "matrix": list(SHIFTED)},
+        ]
+    )
+    job["openings"][1]["faces"] = [{"ref": "pipe/air/F2", "item": "pipe", "area": 1600, "centre": [200, 20, 20], "normal": [1, 0, 0]}]
     job = copy.deepcopy(job)
     job.update(copy.deepcopy(changes))
     return job

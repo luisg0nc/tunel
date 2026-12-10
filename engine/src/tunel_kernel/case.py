@@ -154,6 +154,9 @@ class Case:
     wall: str = ""
     speed: float = 0.0
     functions: dict[str, Any] | None = None
+    #: Of a through study of several parts: the faces where each two meet, each measured as `meet_flow_<k>` and
+    #: `meet_pressure_<k>`.
+    meets: tuple[Any, ...] = ()
 
 
 @dataclass(frozen=True, eq=False)
@@ -773,12 +776,20 @@ def _inside(g: Geometry, box: Box, cell: float) -> np.ndarray:
     return _in_cell(box, cell, box.point(AHEAD * g.length * 0.5 / box.lengths[0], 0.5, 0.5))
 
 
-def write(job: Job, surfaces: surface.Surfaces, solver: Solver, work: Path, regions: Mapping[str, np.ndarray] | None = None) -> Case:
-    """Writes the case into `work` and answers it with its steps. A through study takes the body's `regions`."""
+def write(
+    job: Job,
+    surfaces: surface.Surfaces,
+    solver: Solver,
+    work: Path,
+    regions: Mapping[str, np.ndarray] | None = None,
+    meets: Sequence[Any] = (),
+) -> Case:
+    """Writes the case into `work` and answers it with its steps. A through study takes the body's `regions`, and of
+    several parts, the faces where they meet (`join.Meet`)."""
     if job.through:
         if regions is None:
             raise ValueError("a through study's case needs the body's regions")
-        return _write_through(job, surfaces[0], regions, solver, work)
+        return _write_through(job, surfaces[0], regions, solver, work, tuple(meets))
     g, sized = _settled(job, surfaces)
     box = air_box(g)
     processes = max(1, min(job.threads, physical_cores()))
@@ -1010,7 +1021,28 @@ def _through_field(name: str, job: Job, ports: Sequence[Port], wall: str, k: flo
     )
 
 
-def _through_functions(job: Job, skin: str, wall: str, ports: Sequence[Port], cloud: np.ndarray) -> dict[str, Any]:
+def meet_file(k: int) -> str:
+    return f"meet_{k}.stl"
+
+
+def _through_functions(job: Job, skin: str, wall: str, ports: Sequence[Port], cloud: np.ndarray, meets: int = 0) -> dict[str, Any]:
+    def across(k: int, operation: str, fields: str) -> dict[str, Any]:
+        """Of the face where two parts meet, which is inside the air: the air sampled on its triangles, which face
+        from the first part into the second, in the cells they cross."""
+        return {
+            "type": "surfaceFieldValue",
+            "libs": "(fieldFunctionObjects)",
+            "regionType": "sampledSurface",
+            "name": f"meet_{k}",
+            "sampledSurfaceDict": {"type": "meshedSurface", "surface": meet_file(k), "source": "cells", "interpolate": True},
+            "operation": operation,
+            "fields": fields,
+            "writeFields": False,
+            "writeControl": "timeStep",
+            "writeInterval": 1,
+            "log": False,
+        }
+
     def on(port: Port, operation: str, fields: str) -> dict[str, Any]:
         return {
             "type": "surfaceFieldValue",
@@ -1036,6 +1068,9 @@ def _through_functions(job: Job, skin: str, wall: str, ports: Sequence[Port], cl
     for i, port in enumerate(ports):
         functions[f"flow_{i}"] = on(port, "sum", "(phi)")
         functions[f"pressure_{i}"] = on(port, "areaAverage", f"(p {TOTAL})")
+    for k in range(meets):
+        functions[f"meet_flow_{k}"] = across(k, "areaNormalIntegrate", "(U)")
+        functions[f"meet_pressure_{k}"] = across(k, "areaAverage", f"(p {TOTAL})")
     functions["yPlus"] = {"type": "yPlus", "libs": "(fieldFunctionObjects)", "writeControl": "writeTime"}
     functions["wallShearStress"] = {"type": "wallShearStress", "libs": "(fieldFunctionObjects)", "patches": f"({wall})", "writeControl": "writeTime"}
     functions["skin"] = {**surfaces, "fields": "(p wallShearStress)", "surfaces": {skin: {"type": "patch", "patches": f"({wall})", "triangulate": True}}}
@@ -1057,7 +1092,9 @@ def _through_functions(job: Job, skin: str, wall: str, ports: Sequence[Port], cl
     return functions
 
 
-def _write_through(job: Job, body: surface.Surface, regions: Mapping[str, np.ndarray], solver: Solver, work: Path) -> Case:
+def _write_through(
+    job: Job, body: surface.Surface, regions: Mapping[str, np.ndarray], solver: Solver, work: Path, meets: tuple[Any, ...] = ()
+) -> Case:
     from . import inside
 
     sized = through_sizes(job, body)
@@ -1084,9 +1121,11 @@ def _write_through(job: Job, body: surface.Surface, regions: Mapping[str, np.nda
 
     solids = {wall_solid: wall_of(body, regions), **{port.solid: regions[port.name] for port in ports}}
     surface.write_stl((body,), work / "constant" / "triSurface" / f"{GEOMETRY}.stl", regions=solids)
+    for k, meet in enumerate(meets):
+        surface.write_stl((meet,), work / "constant" / "triSurface" / meet_file(k), names=[f"meet_{k}"])
     grid = air.body_grid(job, (body,))
     cloud = grid.points_m()
-    functions = _through_functions(job, names[0], wall, ports, cloud)
+    functions = _through_functions(job, names[0], wall, ports, cloud, len(meets))
     level = sized.surface_level
     refinement = {
         GEOMETRY: {
@@ -1125,5 +1164,5 @@ def _write_through(job: Job, body: surface.Surface, regions: Mapping[str, np.nda
         (work / relative).write_text(text)
     return Case(
         work, _steps(solver, processes), processes, sized, None, (body.box[0] + body.box[1]) / 2, [wall], names, cap,
-        np.zeros(3), k, omega, grid, cloud, ports=ports, wall=wall, speed=speed, functions=functions,
+        np.zeros(3), k, omega, grid, cloud, ports=ports, wall=wall, speed=speed, functions=functions, meets=meets,
     )

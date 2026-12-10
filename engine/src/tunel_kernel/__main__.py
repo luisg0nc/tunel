@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from . import ENGINE, PROTOCOL, VERSION, air, case, events, flavour, glb, lines, logs, read, regions, results, run, surface
+from . import ENGINE, PROTOCOL, VERSION, air, case, events, flavour, glb, join, lines, logs, read, regions, results, run, surface
 from .events import STAGES, EngineError, emit, failed
 from .job import Job
 from .job import read as read_job
@@ -186,9 +186,15 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
         tell(("surface", "Making the surface of each item", 0.0), now=True)
         surfaces = surface.of(job, work / "surfaces", log, min(SURFACE_S, left()))
         if job.through:
-            sorted_ = regions.sort(surfaces[0], job.openings)
+            meets: tuple[join.Meet, ...] = ()
+            if len(job.items) > 1:
+                tell(("surface", "Joining the air of the parts", 0.0), now=True)
+                joined = join.join(job, surfaces, work / "join", log, min(SURFACE_S, left()))
+                join.hold_openings(job, joined.meets, job.openings)
+                surfaces, meets = (joined.body,), joined.meets
+            sorted_ = regions.sort(surfaces[0], job.openings, {item.id: item.matrix for item in job.items})
             regions.hold(surfaces[0], sorted_)
-            made = case.write(job, surfaces, solver, work / "case", regions=sorted_)
+            made = case.write(job, surfaces, solver, work / "case", regions=sorted_, meets=meets)
         else:
             surface.hold(surfaces, up=job.up, ground_mm=None if job.ground is None else job.ground.offset_mm)
             measured = job.reference.area_mm2 is None
@@ -372,6 +378,37 @@ def _ports_read(job: Job, made: case.Case, post: Path) -> tuple[list[results.Ope
     return found, drops
 
 
+def _meets_read(job: Job, made: case.Case, post: Path) -> list[results.MeetResult]:
+    """What crossed each face where two parts meet, as the solver sampled it on the face's triangles: the means over
+    the last fifth of the iterations."""
+    found = []
+    for k, meet in enumerate(made.meets):
+        try:
+            flow, pressure = read.series(post / f"meet_flow_{k}"), read.series(post / f"meet_pressure_{k}")
+            flows = _meet_column(flow, "areaNormalIntegrate(U)", meet)
+            statics = _meet_column(pressure, "areaAverage(p)", meet) * job.air.density
+            totals = _meet_column(pressure, f"areaAverage({case.TOTAL})", meet) * job.air.density
+        except (OSError, ValueError) as error:
+            raise EngineError("crash", f"The solver's flow where {meet.a} meets {meet.b} cannot be read: {error}", "read") from None
+        found.append(
+            results.MeetResult(
+                meet.a,
+                meet.b,
+                meet.area_mm2,
+                float(results.mean_of_last(flows)),
+                float(results.mean_of_last(statics)),
+                float(results.mean_of_last(totals)),
+            )
+        )
+    return found
+
+
+def _meet_column(table: dict[str, np.ndarray], name: str, meet: join.Meet) -> np.ndarray:
+    if name not in table or not len(table[name]):
+        raise ValueError(f"no {name} where {meet.a} meets {meet.b}")
+    return table[name]
+
+
 def _reynolds(job: Job, made: case.Case, openings: list[results.Opening]) -> float:
     """At the inlets: each one's mean speed times its hydraulic diameter (four times its area over the length round
     it) over the viscosity, weighed by its flow."""
@@ -425,6 +462,7 @@ def _read_through(job, made, surfaces, sorted_, progress, solver, seconds, out, 
         friction=max_pa,
         air=air_told,
         lines=lines_told,
+        meets=_meets_read(job, made, post),
     )
     glb.write(skins, low, high, results.RAMP, out)
     (out / "result.json").write_text(json.dumps(result, allow_nan=False))

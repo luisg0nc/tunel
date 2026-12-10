@@ -81,11 +81,14 @@ def gmsh_version() -> str | None:
     return found.group(1) if done.returncode == 0 and found else None
 
 
-def _last_words(output: str) -> str:
+def last_words(output: str) -> str:
     """gmsh's own word for what went wrong: its last error line, else its last line."""
     lines = [_COLOUR.sub("", line).strip() for line in output.splitlines() if line.strip()]
     errors = [line for line in lines if line.startswith("Error")]
     return errors[-1] if errors else (lines[-1] if lines else "")
+
+
+_last_words = last_words
 
 
 def geo_text(step: str) -> str:
@@ -387,6 +390,11 @@ def _winding(points: np.ndarray, surface: Surface) -> np.ndarray:
         below = la * lb * lc + np.einsum("pti,pti->pt", a, b) * lc + np.einsum("pti,pti->pt", a, c) * lb + np.einsum("pti,pti->pt", b, c) * la
         total[start : start + step] = np.arctan2(det, below).sum(axis=1) / (2 * np.pi)
     return np.abs(total)
+
+
+def winding(points: np.ndarray, surface: Surface) -> np.ndarray:
+    """How many times the closed surface wraps each point (metres): about 1 inside, 0 outside."""
+    return _winding(np.asarray(points, dtype=float), surface)
 
 
 def _vertex_normals(surface: Surface) -> np.ndarray:
