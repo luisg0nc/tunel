@@ -89,8 +89,8 @@ body first, in torno.
 5. Open the study. The body is coloured by the pressure coefficient, with a legend, and an arrow shows the wind ahead of
    it. A faint grid marks the ground. An arrow at the centre of the force on each part points along that force, and the
    longest is the strongest. Read the Result panel. "Seeing the air" says what else the page can show.
-6. A quick study is for comparing. When you have the shape you want, ask Claude to set `"mesh": "normal"` and build
-   again, and then use that number. See "How far to trust a quick study" for how far apart the two can be.
+6. A quick study is for comparing. When you have the shape you want, choose the normal mesh in the Study panel and
+   press Apply, or ask Claude to, and then use that number. See "How far to trust a quick study" for how far apart the two can be.
 
 ## A worked duct: air through a manifold
 
@@ -310,6 +310,32 @@ air through a part too.
 A lift below zero is a downforce, and the panel says "downforce". With a pitch the drag is along the air and the lift along up, so the two are not at right angles. The panel also says how far to trust the result: the
 mesh, how close the solve came, and for a quick mesh that it is good for comparing and not for a final number. When a
 part has been built again or moved since, it says "Out of date" and offers "Build again".
+
+## The Study panel
+
+The Study panel changes a study without asking Claude. It shows the values of `flow.json` as the file has them now:
+
+- Round a part: the wind speed in m/s (with km/h beside it), the mesh and the ground. Under "More": the yaw, the pitch,
+  the air's density and its viscosity.
+- Through a part: the value each inlet and outlet gives, as a speed, a flow or a pressure, as the file has it. Then the
+  mesh, and the air under "More".
+
+Change a value and nothing is saved yet. A line says what will change, such as "wind 27.8 to 20 m/s; mesh quick to
+normal", and how long the build after it takes. A changed field has a yellow dot and says what the file has. Press
+Apply to save the file, and the study builds again. Reset puts the fields back. Enter in a field doesn't apply.
+
+Apply is off while a value is not valid. The reason is under the field, in the words tunel uses when it reads the file.
+
+MOLDA saves the file for you, and only the values you changed. The rest of the file stays as it was written, with its
+note and its order. MOLDA won't save while Claude is working, while a build of the study runs (cancel it first) or while
+tunel is switched off, and the panel says why. If the file changed since the panel read it, nothing is saved and the
+panel shows the file as it is now. Your changes that still differ stay. When Claude or an editor changes the file, the
+panel shows the new values.
+
+The parts, the faces, the way ahead and the reference are not changed here. Ask Claude for those. The next time you
+write to Claude, it is told that you changed the file, and it reads it again.
+
+Changing values here needs MOLDA 1.3. An older MOLDA shows them without fields.
 
 ## How to read a result
 

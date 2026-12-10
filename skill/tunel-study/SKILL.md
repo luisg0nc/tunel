@@ -52,6 +52,10 @@ wind of 100 km/h along x, a moving road at the lowest point and the quick mesh. 
 | `reference` | the frontal area in mm2 and the length in mm the coefficients are held to. null: tunel measures the area and takes the parts' length along `ahead` |
 | `note` | text, up to 200 characters |
 
+The person can change the wind's speed, yaw and pitch, the ground, the mesh, the air and each opening's value in the
+study's Study panel, without asking you. When they do, the next prompt says they changed `<study>/flow.json` in tunel's
+panel: read the file again before you change it, and keep their values unless they ask otherwise.
+
 ## The wind and the ground
 
 Find which way the thing travels from how the parts stand in the project, not from the file names. Look at the
