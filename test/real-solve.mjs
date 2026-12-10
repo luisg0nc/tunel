@@ -21,7 +21,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { availableParallelism, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build as bundle } from 'esbuild'
 
@@ -116,11 +116,11 @@ export function darcyDrop({ speed = DUCT_SPEED_MS, size = DUCT_MM, density = AIR
 export const defaultThreads = (cores) => Math.min(16, Math.max(1, cores - 2))
 
 export const STAGES = ['cube', 'ground', 'duct']
-export const USAGE = 'usage: node test/real-solve.mjs [--threads <n>] [--only cube|ground|duct] [--keep <dir>]'
+export const USAGE = 'usage: node test/real-solve.mjs [--threads <n>] [--only cube|ground|duct] [--keep <dir>] [--image <image@digest> [--shm <size>]]'
 
 /** The options of a command line; throws an Error that says what is wrong. */
 export function parseArgs(argv, cores = availableParallelism()) {
-  const options = { threads: defaultThreads(cores), only: null, keep: null }
+  const options = { threads: defaultThreads(cores), only: null, keep: null, image: null, shm: null }
   for (let at = 0; at < argv.length; at++) {
     const name = argv[at]
     const value = () => {
@@ -137,26 +137,63 @@ export function parseArgs(argv, cores = availableParallelism()) {
       if (!STAGES.includes(text)) throw new Error(`--only takes one of ${STAGES.join(', ')}, not "${text}".`)
       options.only = text
     } else if (name === '--keep') options.keep = resolve(value())
-    else throw new Error(`Unknown argument ${name}. ${USAGE}`)
+    else if (name === '--image') options.image = value()
+    else if (name === '--shm') {
+      const text = value()
+      if (!/^[1-9]\d*[kmg]$/.test(text)) throw new Error(`--shm takes a size such as 512m or 1g, not "${text}".`)
+      options.shm = text
+    } else throw new Error(`Unknown argument ${name}. ${USAGE}`)
   }
+  if (options.shm !== null && options.image === null) throw new Error(`--shm is for a run with --image. ${USAGE}`)
   return options
 }
 
 const seconds = (s) => (s < 90 ? `${s.toFixed(1)} s` : `${(s / 60).toFixed(1)} min`)
 const percent = (n) => `${(n * 100).toFixed(2)} %`
 
-/** In place of the app's `host.engine`: `python` runs the environment's own interpreter on the engine's source, and `start` runs a process that leads a group of its own. */
-function hostOf({ toolkit, project, environment, home }) {
+/** The Python of the image's environment, where MOLDA's guide says it is. */
+export const IMAGE_PYTHON = '/opt/venv/bin/python'
+
+/**
+ * The command line of one run of the engine's image, as MOLDA makes it: removed when it ends, its input kept open, a
+ * small init to pass a signal on, never a pull, the person's user (kept by Podman), no network, each folder at its own
+ * path and the environment whole. Pure.
+ */
+export function containerRun({ runtime, image, name, user, mounts, env, workdir, shm, command }) {
+  return [
+    runtime, 'run', '--rm', '-i', '--init', '--pull', 'never', '--name', name,
+    ...(runtime === 'podman' ? ['--userns=keep-id'] : ['--user', `${user.uid}:${user.gid}`]),
+    '--network', 'none',
+    ...(shm ? ['--shm-size', shm] : []),
+    '--security-opt', 'label=disable',
+    ...mounts.flatMap(({ path, mode }) => ['-v', `${path}:${path}:${mode}`]),
+    ...Object.keys(env).sort().flatMap((key) => ['-e', `${key}=${env[key]}`]),
+    '--workdir', workdir,
+    image,
+    ...command
+  ]
+}
+
+/**
+ * In place of the app's `host.engine`: `python` runs the environment's own interpreter on the engine's source, and
+ * `start` runs a process that leads a group of its own. With `image`, both are as MOLDA's in a container: the image's
+ * Python, one container a process, the toolkit's folder read-only and the run's folder read-write, and a container
+ * that outlives its client is killed by its name.
+ */
+function hostOf({ toolkit, project, environment, home, image }) {
   const xdg = { XDG_CACHE_HOME: join(home, 'cache'), XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
+  let runs = 0
   return {
     toolkit: { dir: toolkit },
     engine: {
       python: ({ module, args = [] }) => ({
-        command: [join(environment, 'bin', 'python'), '-m', module, ...args],
-        env: { ...xdg, PYTHONPATH: join(project, 'src') }
+        command: [image ? IMAGE_PYTHON : join(environment, 'bin', 'python'), '-m', module, ...args],
+        env: { ...xdg, ...(image ? { HOME: home } : {}), PYTHONPATH: join(project, 'src') }
       }),
-      start({ command: [file, ...args], cwd = toolkit, env }) {
-        const child = spawn(file, args, { cwd, env: { ...process.env, ...env }, detached: true, stdio: 'pipe' })
+      start({ command: whole, cwd = toolkit, env }) {
+        const name = image ? `tunel-real-solve-${process.pid}-${++runs}` : null
+        const [file, ...args] = image ? containerRun({ ...image, name, env, workdir: cwd, command: whole }) : whole
+        const child = spawn(file, args, { cwd, env: image ? process.env : { ...process.env, ...env }, detached: true, stdio: 'pipe' })
         let tail = ''
         child.stderr.setEncoding('utf8')
         child.stderr.on('data', (text) => (tail = (tail + text).split('\n').slice(-201).join('\n')))
@@ -178,7 +215,8 @@ function hostOf({ toolkit, project, environment, home }) {
               }
             }
             kill('SIGTERM')
-            const slow = setTimeout(() => kill('SIGKILL'), 5000)
+            // The runtime's client passes the SIGTERM on; a container that does not end with it is killed by its name.
+            const slow = setTimeout(() => (name ? spawnSync(image.runtime, ['kill', name], { stdio: 'ignore' }) : kill('SIGKILL')), 5000)
             await exited
             clearTimeout(slow)
             kill('SIGKILL')
@@ -230,7 +268,7 @@ export async function main(argv) {
   const toolkit = fileURLToPath(new URL('..', import.meta.url))
   const project = join(toolkit, 'engine')
   const environment = process.env.UV_PROJECT_ENVIRONMENT
-  if (!environment || !existsSync(join(environment, 'bin', 'python'))) {
+  if (!options.image && (!environment || !existsSync(join(environment, 'bin', 'python')))) {
     console.error('Set UV_PROJECT_ENVIRONMENT to the environment made for the engine (uv sync --frozen in engine/): it has no bin/python.')
     return 2
   }
@@ -252,7 +290,21 @@ export async function main(argv) {
     const outfile = join(root, 'engine.mjs')
     await bundle({ bundle: true, format: 'esm', platform: 'node', logLevel: 'warning', entryPoints: [join(toolkit, 'main', 'engine.ts')], outfile })
     const { engineOf } = await import(pathToFileURL(outfile).href)
-    const engine = engineOf(hostOf({ toolkit, project, environment, home }))
+    // In the image: the runtime is Docker unless TUNEL_RUNTIME says podman, and the engine sees the toolkit and this run's
+    // folders alone, as MOLDA's mounts would give it a project's.
+    const image = options.image && {
+      runtime: process.env.TUNEL_RUNTIME === 'podman' ? 'podman' : 'docker',
+      image: options.image,
+      user: { uid: process.getuid(), gid: process.getgid() },
+      mounts: [
+        { path: toolkit, mode: 'ro' },
+        { path: root, mode: 'rw' },
+        ...(options.keep ? [{ path: options.keep, mode: 'rw' }] : [])
+      ],
+      shm: options.shm
+    }
+    if (image) console.log(`in the image ${image.image}, with ${image.runtime}${image.shm ? `, shared memory ${image.shm}` : ''}`)
+    const engine = engineOf(hostOf({ toolkit, project, environment, home, image }))
     const signal = stop.signal
 
     // (a) What the engine says of its programs.
@@ -274,11 +326,14 @@ export async function main(argv) {
     console.log(`solver: ${solver.flavour} ${solver.version} in ${solver.dir}; gmsh ${versions.gmsh}; ${options.threads} threads`)
 
     // (b) The bodies, made by the environment's own gmsh with the OpenCASCADE kernel.
-    const python = join(environment, 'bin', 'python')
-    const gmsh = join(environment, 'bin', 'gmsh')
+    const venv = image ? dirname(dirname(IMAGE_PYTHON)) : environment
+    const gmshArgs = (name) => [join(venv, 'bin', 'python'), join(venv, 'bin', 'gmsh'), `${name}.geo`, '-0', '-nopopup']
     const shape = async (name, size) => {
       await writeFile(join(shapes, `${name}.geo`), boxGeo(size, name))
-      const made = spawnSync(python, [gmsh, `${name}.geo`, '-0', '-nopopup'], { cwd: shapes, encoding: 'utf8' })
+      const [file, ...args] = image
+        ? containerRun({ ...image, name: `tunel-real-solve-${process.pid}-gmsh`, env: { HOME: home }, workdir: shapes, command: gmshArgs(name) })
+        : gmshArgs(name)
+      const made = spawnSync(file, args, { cwd: shapes, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
       if (made.status !== 0 || !existsSync(join(shapes, `${name}.step`))) throw new Error(`gmsh made no ${name}.step: ${made.stderr || made.stdout}`)
       return join(shapes, `${name}.step`)
     }

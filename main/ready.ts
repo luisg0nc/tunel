@@ -2,6 +2,10 @@
 // that environment, and OpenFOAM, which the person installs. Making the environment is the person's action: nothing else
 // ever fetches anything. One check is optional: whether the environment was made from the lock there is now, which stops
 // nothing, as the engine may still run in an older one.
+//
+// Where the person chose to run the engine in a container (since MOLDA 1.2), uv and the environment are not asked about:
+// the SDK's checks say whether Docker or Podman answers and whether the image is here, its action gets the image, and the
+// engine, gmsh and the solver are asked for from inside it.
 
 import type { ReadinessCheck } from '@molda/sdk'
 import type { Engine } from './engine'
@@ -29,8 +33,13 @@ export interface ReadyDeps {
   ping(): ReturnType<Engine['ping']>
   /** The engine's `versions`. */
   versions(): ReturnType<Engine['versions']>
-  /** Why the environment could not be made the last time it was tried. */
+  /** Why the environment could not be made, or the image got, the last time it was tried. */
   failed?: string
+  /**
+   * What the SDK's `containerChecks` answered: nothing where the engine runs on this computer, the runtime and the image
+   * where it runs in a container. Then `uv` and `environment` are not read.
+   */
+  container?: ReadinessCheck[]
 }
 
 const lastLine = (words: string): string => words.trim().split('\n').at(-1)!.trim()
@@ -38,6 +47,7 @@ const said = (e: unknown): string => lastLine(e instanceof Error ? e.message : S
 const sentence = (words: string): string => `${words.replace(/\.$/, '')}.`
 
 export async function checkReady(deps: ReadyDeps): Promise<ReadinessCheck[]> {
+  if (deps.container && deps.container.length > 0) return checkContained(deps, deps.container)
   const { found, version, bundled } = deps.uv
   // Which uv is in use is said when it is not the computer's own.
   const says = version && bundled ? `${version}, comes with MOLDA` : version
@@ -56,6 +66,34 @@ export async function checkReady(deps: ReadyDeps): Promise<ReadinessCheck[]> {
   const environment: ReadinessCheck = { id: 'environment', label, ok: true, found: `${pong.value.engine} ${pong.value.version}` }
   return [uv, environment, currentCheck(deps), gmshCheck(versions), solverCheck(versions)]
 }
+
+const IMAGE_LABEL = 'Python environment'
+const MEND_IMAGE = "It came with the engine's image: get the image again, or run the engine on this computer."
+
+/** In a container: the SDK's checks first, then the engine asked from inside the image once both pass. */
+async function checkContained(deps: ReadyDeps, given: ReadinessCheck[]): Promise<ReadinessCheck[]> {
+  // Why the last press of the image's action failed says more than that the image is not here.
+  const container = given.map((check) => (check.id === 'image' && !check.ok && deps.failed !== undefined ? { ...check, fix: `The image could not be got: ${deps.failed}` } : check))
+  const failing = container.find((check) => check.id === 'image' && !check.ok) ?? container.find((check) => !check.ok)
+  if (failing) {
+    const later = { ok: false, waitsFor: failing.id }
+    return [
+      ...container,
+      { id: 'environment', label: IMAGE_LABEL, ...later, fix: 'It starts once the image is here.' },
+      { id: CURRENT_CHECK, label: "Python environment's version is not known yet", ...later, fix: 'It is looked at once the image is here.' },
+      ...waiting()
+    ]
+  }
+  const [pong, versions] = await Promise.allSettled([deps.ping(), deps.versions()])
+  if (pong.status === 'rejected') {
+    return [...container, { id: 'environment', label: IMAGE_LABEL, ok: false, fix: `tunel's engine did not start in its image: ${said(pong.reason)}` }, currentContained(), ...waiting()]
+  }
+  const environment: ReadinessCheck = { id: 'environment', label: IMAGE_LABEL, ok: true, found: `${pong.value.engine} ${pong.value.version}, in the image` }
+  return [...container, environment, currentContained(), gmshCheck(versions, true), solverCheck(versions, true)]
+}
+
+/** The image's check holds it to the lock already: once it passes, the environment is the lock's. */
+const currentContained = (): ReadinessCheck => ({ id: CURRENT_CHECK, label: 'Python environment is up to date', ok: true })
 
 /** Whether the environment was made from the engine's lock as it is now. */
 function currentCheck({ uv, environment: { made, current } }: ReadyDeps): ReadinessCheck {
@@ -88,10 +126,11 @@ const waiting = (): ReadinessCheck[] => {
   ]
 }
 
-function gmshCheck(asked: PromiseSettledResult<Versions>): ReadinessCheck {
+function gmshCheck(asked: PromiseSettledResult<Versions>, inImage = false): ReadinessCheck {
   if (asked.status === 'rejected') return { ...GMSH, ok: false, fix: `gmsh could not be looked for: ${said(asked.reason)}` }
   const { gmsh } = asked.value
   if (typeof gmsh === 'string') return { ...GMSH, ok: true, found: gmsh }
+  if (inImage) return { ...GMSH, ok: false, fix: "gmsh came with the engine's image and did not start: get the image again, or run the engine on this computer." }
   return {
     ...GMSH,
     ok: false,
@@ -100,14 +139,16 @@ function gmshCheck(asked: PromiseSettledResult<Versions>): ReadinessCheck {
 }
 
 /** ESI's, or the Foundation's, as `versions` found it; what is not usable says why and how to mend it. */
-function solverCheck(asked: PromiseSettledResult<Versions>): ReadinessCheck {
+function solverCheck(asked: PromiseSettledResult<Versions>, inImage = false): ReadinessCheck {
   if (asked.status === 'rejected') return { ...SOLVER, ok: false, fix: `OpenFOAM could not be looked for: ${said(asked.reason)}` }
   const { solver } = asked.value
-  if (!solver.found) return { ...SOLVER, ok: false, fix: `OpenFOAM was not found on this computer. ${WHERE}` }
+  // In the image the solver is the image's: nothing the person installs mends it.
+  const where = inImage ? MEND_IMAGE : WHERE
+  if (!solver.found) return { ...SOLVER, ok: false, fix: inImage ? `OpenFOAM was not found in the engine's image. ${where}` : `OpenFOAM was not found on this computer. ${WHERE}` }
   if (solver.flavour === 'foundation') {
-    return { ...SOLVER, ok: false, found: `Foundation ${solver.version}`, fix: `tunel does not run the Foundation's OpenFOAM yet. ${WHERE}` }
+    return { ...SOLVER, ok: false, found: `Foundation ${solver.version}`, fix: `tunel does not run the Foundation's OpenFOAM yet. ${where}` }
   }
   const found = `ESI ${solver.version}`
-  if (!solver.usable) return { ...SOLVER, ok: false, found, fix: `${sentence(solver.why ?? 'It cannot be used')} ${WHERE}` }
+  if (!solver.usable) return { ...SOLVER, ok: false, found, fix: `${sentence(solver.why ?? 'It cannot be used')} ${where}` }
   return { ...SOLVER, ok: true, found }
 }

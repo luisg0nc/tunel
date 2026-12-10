@@ -30,6 +30,9 @@ gmsh comes with the engine's environment, but it needs a few system libraries, `
 missing, the gmsh check names it. Install it with your package manager. gmsh and OpenFOAM are GPL programs. tunel runs
 each as a program of its own and carries none of their code.
 
+On Linux with an x86-64 processor, and MOLDA 1.2 or later, you can instead have MOLDA run tunel's engine in a container,
+with Docker or Podman. Then you install neither OpenFOAM nor uv: see "Running the engine in a container".
+
 tunel starts at most one process for each physical core of your computer. On a computer with hyperthreads, the number of
 processes is the number of cores, not of logical CPUs.
 
@@ -38,6 +41,8 @@ processes is the number of cores, not of logical CPUs.
 1. Open the Toolkits room. Make sure torno reads "Ready".
 2. On tunel, press "Make it now".
 3. Check the gmsh and OpenFOAM lines. If OpenFOAM is missing, install it and press "Check again".
+
+With a container, step 2 is: choose "In a container" under tunel, then press "Get the image".
 
 ## A worked study: a car body at 100 km/h
 
@@ -308,20 +313,26 @@ or a bend, and build again.
 The engine has been run on a real ESI v2512, on the `quick` mesh only, round a 100 mm cube in free air (drag coefficient
 1.21), on a moving ground (1.59) and at 10 degrees of yaw, round a box the size of a car, through a square duct with a
 speed, a flow and a pressure at the inlet, and through a T. A cancel ended every process within a fraction of a second
-and left no folder behind. Another version of OpenFOAM, and a mesh other than `quick`, have not been run. The file
+and left no folder behind. The cube has also been solved in tunel's own image, through MOLDA, with the same result. Another version of OpenFOAM,
+and a mesh other than `quick`, have not been run. The file
 `docs/hand-checks.md` in tunel's repository lists what is confirmed and what is not.
 
-## Running with the Docker image
+## Running the engine in a container
 
-If you have no OpenFOAM on your computer, ESI's `openfoam-default` image can stand in for it. This has been used to run
-the engine and its checks. MOLDA starting the engine inside a container has not been tried.
+If you have Docker or Podman, MOLDA can run tunel's engine in tunel's own image instead of on your computer. It is
+optional, and only for Linux on x86-64: there is no image for ARM, since gmsh has no package for Linux on ARM.
 
-- The image has no Python and lacks the libraries gmsh loads. Add Python 3, `uv` and the X and GL libraries that
-  gmsh's wheel needs (`libGLU` and the `libX` ones, `libgomp` and `libfontconfig`).
-- The engine finds the install in `/usr/lib/openfoam/openfoam<version>` by itself. Otherwise set `TUNEL_OPENFOAM`.
-- Run the container as your own user, with a `HOME` it may write to, and a shared memory of 1 GB.
-- Give it whole physical cores with `--cpus` and `--cpuset-cpus`. Open MPI counts the cores it is given and refuses to
-  start more processes than that. tunel never asks for more than the physical cores it sees.
+1. In the Toolkits room, under tunel, choose "In a container". The line under it names Docker or Podman and the size.
+2. Press "Get the image, about 650 MB". The image takes about 2 GB on disk.
+3. When the checks read "Ready", build as usual.
+
+The image holds ESI's OpenFOAM v2512, taken from ESI's own `openfoam-default` image, the libraries gmsh needs, and the
+engine's Python environment with gmsh 4.15.2. It holds none of tunel's code, which MOLDA runs from the toolkit's folder.
+The engine runs as you, with no network, and sees only the project, the toolkit and its own folders.
+
+When a new tunel needs another image, its image line says "The engine's image is out of date" and no solve runs in the
+old one: press "Get the image" again. `engine/image/SOURCES` in tunel's repository says where the source of each GPL
+program in the image is, and the image's `/licenses` folder holds their licences.
 
 ## What it does not model
 
