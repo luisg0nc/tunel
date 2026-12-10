@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- tunel: three flow lines bending round a dot, in white on a tile of its blue. -->
+  <rect x="2" y="2" width="60" height="60" rx="13" fill="#1F5F8B"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round">
+    <path d="M10 20h14c9 0 12-6 24-6h6"/>
+    <path d="M10 32h8"/>
+    <path d="M10 44h14c9 0 12 6 24 6h6"/>
+    <path d="M44 32h10"/>
+  </g>
+  <circle cx="31" cy="32" r="7" fill="#FFFFFF"/>
+</svg>
