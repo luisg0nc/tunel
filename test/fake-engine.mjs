@@ -23,6 +23,8 @@
 //   FAKE_TUNEL_SLICE=1         a result of slice 1: none of the air's files and none of its keys in `result.json`
 //   FAKE_TUNEL_FRICTION_MAX=<pa>   what `friction.max_pa` says (3.2 by default)
 //   FAKE_TUNEL_SPEED_MAX=<m/s>     what `air.speed_max_ms` says (1.5 x the wind by default), and a through result's `speed_max_ms`
+//   FAKE_TUNEL_LINE_COLOURS=0|bad  `lines` with no `top_ms` and `ramp`, as an engine before 0.2.1 wrote it, or with a ramp
+//                              no legend can have; by default both, by the engine's rule (`lineColoursOf`)
 //   FAKE_TUNEL_NOFILE=<name>   a file of `out` that is left out though the result says it is there (`friction.glb`, ...)
 //   FAKE_TUNEL_SETTLED=settled|nearly|not settled   how a solve says it settled (settled by default)
 //   FAKE_TUNEL_REYNOLDS=<n>    a through result's Reynolds number (the inlet speed over 0.3 m per 1.5e-5, 20000 at 6 m/s, by default)
@@ -116,7 +118,7 @@ function resultOf(job) {
       items: Object.fromEntries(items.map((id, i) => [id, forces(one, centres[i])]))
     },
     pressure: { cp_min: -1.2, cp_max: 1 },
-    ...(env.FAKE_TUNEL_SLICE === '1' ? {} : { friction: frictionOf(env.FAKE_TUNEL_FRICTION_MAX), air: airOf(speed, env.FAKE_TUNEL_SPEED_MAX), lines: { count: LINES.count, points: lineVertices(LINES) } }),
+    ...(env.FAKE_TUNEL_SLICE === '1' ? {} : { friction: frictionOf(env.FAKE_TUNEL_FRICTION_MAX), air: airOf(speed, env.FAKE_TUNEL_SPEED_MAX), lines: linesOf(airOf(speed, env.FAKE_TUNEL_SPEED_MAX).speed_max_ms, speed) }),
     ramp: RAMP,
     seconds: { surface: 1, mesh: 1, solve: 1 },
     versions: { solver: SOLVER.version, gmsh: GMSH }
@@ -125,6 +127,30 @@ function resultOf(job) {
 
 const sum = (list) => list.reduce((total, one) => total + one, 0)
 const round = (n) => Math.round(n * 1e6) / 1e6
+
+/**
+ * What the engine's `glb.line_colours` answers: round a thing in the wind the speed against the wind's, which has a grey
+ * stop of its own, up to 1.25 to 2 times it; through a part (no wind) from 0 to the fastest air.
+ */
+function lineColoursOf(speedMax, wind) {
+  if (wind === null) {
+    const ramp = ['#2a4c9c', '#2f8db8', '#3aa98a', '#e2b42c', '#d6452a']
+    return { top_ms: round(speedMax), ramp: ramp.map((colour, i) => ({ at: i / (ramp.length - 1), colour })) }
+  }
+  const top = Math.min(Math.max(speedMax, 1.25 * wind), 2 * wind)
+  const at = wind / top
+  const stops = [['#1f4fa3', 0], ['#3d7cc9', 0.5 * at], ['#7f898f', at], ['#ec8f4e', at + 0.5 * (1 - at)], ['#c8321e', 1]]
+  return { top_ms: round(top), ramp: stops.map(([colour, place]) => ({ at: round(place), colour })) }
+}
+
+/** A result's `lines`, with their colours unless `FAKE_TUNEL_LINE_COLOURS` says otherwise. */
+function linesOf(speedMax, wind) {
+  const counted = { count: LINES.count, points: lineVertices(LINES) }
+  if (env.FAKE_TUNEL_LINE_COLOURS === '0') return counted
+  const coloured = lineColoursOf(speedMax, wind)
+  if (env.FAKE_TUNEL_LINE_COLOURS === 'bad') coloured.ramp = [{ at: 0, colour: 'blue' }]
+  return { ...counted, ...coloured }
+}
 
 /** The through result: the flows, the pressures and the drop by the rules above. */
 function throughResultOf(job) {
@@ -162,7 +188,7 @@ function throughResultOf(job) {
     iterations: 412,
     mesh: { name: job.mesh, cells: CELLS[job.mesh], ...(env.FAKE_TUNEL_NULLS ? { layers_share: null, yplus: null } : { layers_share: 0.74, yplus: { min: 3, mean: 31, max: 120 } }) },
     air: { ...airOf(fastest, env.FAKE_TUNEL_SPEED_MAX), cp_min: -12, cp_max: round(top), p_unit: 'Pa' },
-    lines: { count: LINES.count, points: lineVertices(LINES) },
+    lines: linesOf(airOf(fastest, env.FAKE_TUNEL_SPEED_MAX).speed_max_ms, null),
     friction: frictionOf(env.FAKE_TUNEL_FRICTION_MAX),
     openings: made,
     drop_pa: round(weighted('inlet') - weighted('outlet')),

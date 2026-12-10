@@ -127,11 +127,11 @@ export interface Result {
   /**
    * Slice 2's: the three come together, and a result of slice 1 has none of them (`hasAir`). `friction.max_pa` is the wall
    * shear that the top of `friction.glb`'s colours stands for, `air` is the box of `air.bin`, and `lines` counts what
-   * `lines.glb` draws.
+   * `lines.glb` draws and says what its lines are coloured by.
    */
   friction?: { max_pa: number }
   air?: AirInfo
-  lines?: { count: number; points: number }
+  lines?: LinesInfo
   /** Colours from the lowest pressure coefficient to the highest. */
   ramp: string[]
   seconds: Record<string, number>
@@ -173,7 +173,7 @@ export interface ThroughResult {
   iterations: number
   mesh: Result['mesh']
   air: ThroughAirInfo
-  lines: { count: number; points: number }
+  lines: LinesInfo
   friction: { max_pa: number }
   openings: OpeningResult[]
   /** The inlets' flow-weighted total pressure less the outlets', Pa. */
@@ -217,8 +217,21 @@ export interface Stage {
 /** The codes an engine's refusal has. */
 export const ENGINE_CODES = ['job', 'surface_open', 'overlap', 'no_solver', 'mesh', 'diverged', 'timeout', 'mach', 'crash', 'openings', 'inside'] as const
 
+/**
+ * What `lines.glb` draws: its lines and their points, and, from the engine of tunel 0.2.1, what they are coloured by:
+ * `ramp`, the colours from 0 m/s at 0 to `top_ms` at 1, speed against the wind's round a thing in the wind, and from still
+ * to the fastest air through a part. A result without the two is of an engine that coloured them by `Result.ramp` up to
+ * the fastest air.
+ */
+export interface LinesInfo {
+  count: number
+  points: number
+  top_ms?: number
+  ramp?: Array<{ at: number; colour: string }>
+}
+
 /** A result of slice 2, with the air's three keys: the files `friction.glb`, `lines.glb`, `probe.bin` and `air.bin` are its. */
-export type WithAir = Result & { friction: { max_pa: number }; air: AirInfo; lines: { count: number; points: number } }
+export type WithAir = Result & { friction: { max_pa: number }; air: AirInfo; lines: LinesInfo }
 
 /** Whether the result is one of slice 2: it has the air's three keys. A result of slice 1 has none, and is read as before. */
 export const hasAir = (result: Pick<Result, 'friction' | 'air' | 'lines'>): result is WithAir =>

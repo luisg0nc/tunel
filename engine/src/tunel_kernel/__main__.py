@@ -109,6 +109,18 @@ def _skin(
     return glb.Skin(item_id, points * 1000, triangles, cp, shear), (float(written.min()), float(written.max()))
 
 
+def _write_lines(
+    skins: list[glb.Skin], traced: list[np.ndarray], grid: air.Grid, U: np.ndarray, has_air: np.ndarray,
+    speed_max: float, job: Job, surfaces: surface.Surfaces, out: Path,
+) -> dict[str, Any]:
+    """Writes `lines.glb` and answers the result's `lines`: the count, the points and the colours they are drawn in,
+    speed against the wind's round a thing in the wind, from 0 to the fastest air through a part."""
+    coloured = glb.line_colours(speed_max, None if job.through else job.wind.speed_ms)
+    length = 0.0 if job.through or not surfaces else lines.length_of(job, surfaces)
+    glb.write_lines(skins, traced, lines.speeds(grid, U, has_air, traced), coloured, out, through=job.through, length=length)
+    return {"count": len(traced), "points": sum(len(line) for line in traced), **coloured}
+
+
 def _air(post: Path, made: case.Case, log: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The sampled air, or, where the solver left none that can be read, no air anywhere: never a value made up. The
     forces stand without it, so it fails no solve; `run.log` says why."""
@@ -268,7 +280,7 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
         U, p, has_air = _air(post, made, log)
         air_told = air.write(made.grid, U, p - p_ref, has_air, job, out / "air.bin")
         traced = lines.trace(made.grid, U, has_air, job, surfaces)
-        glb.write_lines(skins, traced, lines.speeds(made.grid, U, has_air, traced), air_told["speed_max_ms"], results.RAMP, out)
+        lines_told = _write_lines(skins, traced, made.grid, U, has_air, air_told["speed_max_ms"], job, surfaces, out)
         max_pa = glb.write_friction(skins, results.RAMP, out)
         (out / "probe.bin").write_bytes(results.probe(skins, job))
 
@@ -292,7 +304,7 @@ def solve(job: Job, out: Path) -> dict[str, Any]:
             versions={"solver": solver.version, "gmsh": surface.gmsh_version()},
             friction=max_pa,
             air=air_told,
-            lines=(len(traced), sum(len(line) for line in traced)),
+            lines=lines_told,
         )
         glb.write(skins, cp_low, 1.0, results.RAMP, out)
         (out / "result.json").write_text(json.dumps(result, allow_nan=False))
@@ -392,7 +404,7 @@ def _read_through(job, made, surfaces, sorted_, progress, solver, seconds, out, 
     inlets = [port.name for port in made.ports if port.kind == "inlet"]
     seeds = lines.inlet_seeds(body, sorted_, inlets, made.grid.cell_mm)
     traced = lines.trace(made.grid, U, has_air, job, surfaces, seeds=seeds, still_ms=lines.STILL * made.speed)
-    glb.write_lines(skins, traced, lines.speeds(made.grid, U, has_air, traced), air_told["speed_max_ms"], results.RAMP, out)
+    lines_told = _write_lines(skins, traced, made.grid, U, has_air, air_told["speed_max_ms"], job, surfaces, out)
     max_pa = glb.write_friction(skins, results.RAMP, out)
     (out / "probe.bin").write_bytes(results.probe(skins, job))
     result = results.through_of(
@@ -412,7 +424,7 @@ def _read_through(job, made, surfaces, sorted_, progress, solver, seconds, out, 
         versions={"solver": solver.version, "gmsh": surface.gmsh_version()},
         friction=max_pa,
         air=air_told,
-        lines=(len(traced), sum(len(line) for line in traced)),
+        lines=lines_told,
     )
     glb.write(skins, low, high, results.RAMP, out)
     (out / "result.json").write_text(json.dumps(result, allow_nan=False))

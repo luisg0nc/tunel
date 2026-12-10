@@ -84,20 +84,42 @@ describe('a good build', () => {
       label: 'Friction',
       content: { glb: join(out, 'friction.glb'), legend: { label: 'Wall shear', unit: 'Pa', min: 0, max: 3.2 } }
     })
+    // The lines are coloured by their speed against the wind's (27.8 m/s), as the engine says: the legend is its ramp and
+    // top, with the wind marked on it.
     expect(answer.alternates![1]).toMatchObject({
       name: 'lines',
       label: 'Flow lines',
-      content: { glb: join(out, 'lines.glb'), legend: { label: 'Speed', unit: 'm/s', min: 0, max: 41.7 } }
+      content: {
+        glb: join(out, 'lines.glb'),
+        legend: { label: 'Speed', unit: 'm/s', min: 0, max: 41.7, marks: [{ value: 27.8, label: 'wind' }], note: 'Blue is slower than the wind, red is faster' }
+      }
     })
+    expect(answer.alternates![1]!.content.legend!.ramp.find((stop) => stop.colour === '#7f898f')!.at).toBeCloseTo(27.8 / 41.7, 5)
     for (const one of answer.alternates!) {
       expect(one.content.version).toMatch(/^[0-9a-f]{16}$/)
       expect(one).not.toHaveProperty('content.refs')
       expect(one).not.toHaveProperty('content.covers')
-      expect(one.content.legend!.ramp[0]).toEqual({ at: 0, colour: '#313695' })
-      expect(one.content.legend!.ramp.at(-1)).toEqual({ at: 1, colour: '#d73027' })
     }
+    expect(answer.alternates![0]!.content.legend!.ramp[0]).toEqual({ at: 0, colour: '#313695' })
+    expect(answer.alternates![0]!.content.legend!.ramp.at(-1)).toEqual({ at: 1, colour: '#d73027' })
     // Each version is of its own file, and they differ.
     expect(answer.alternates![0]!.content.version).not.toBe(answer.alternates![1]!.content.version)
+  })
+
+  it("draws the lines' legend from the result's ramp where an engine before 0.2.1 says nothing of their colours", async () => {
+    vi.stubEnv('FAKE_TUNEL_LINE_COLOURS', '0')
+    const legend = (await r.build()).answer.alternates![1]!.content.legend!
+    expect(Object.keys(legend).sort()).toEqual(['label', 'max', 'min', 'ramp', 'unit'])
+    expect(legend).toMatchObject({ label: 'Speed', unit: 'm/s', min: 0, max: 41.7 })
+    expect(legend.ramp[0]).toEqual({ at: 0, colour: '#313695' })
+    expect(legend.ramp.at(-1)).toEqual({ at: 1, colour: '#d73027' })
+  })
+
+  it('leaves out the lines whose colours the engine says in a way no legend can have', async () => {
+    vi.stubEnv('FAKE_TUNEL_LINE_COLOURS', 'bad')
+    const { answer } = await r.build()
+    expect(answer.ok).toBe(true)
+    expect(answer.alternates!.map((a) => a.name)).toEqual(['friction'])
   })
 
   it('gives each alternate the same version while its file and legend are the same, and a new one when the file is not', async () => {

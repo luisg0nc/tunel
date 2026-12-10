@@ -141,9 +141,10 @@ def of(
     versions: Mapping[str, str | None],
     friction: float,
     air: Mapping[str, Any],
-    lines: tuple[int, int],
+    lines: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """`result.json`, as the protocol says it."""
+    """`result.json`, as the protocol says it. `lines` is its `lines`: their count and points, and their colours
+    (`glb.line_colours`)."""
     area, length, measured = reference
     return {
         "protocol": PROTOCOL,
@@ -169,7 +170,7 @@ def of(
         "versions": dict(versions),
         "friction": {"max_pa": _round(friction, 4)},
         "air": dict(air),
-        "lines": {"count": lines[0], "points": lines[1]},
+        "lines": dict(lines),
     }
 
 
@@ -279,9 +280,9 @@ def through_of(
     versions: Mapping[str, str | None],
     friction: float,
     air: Mapping[str, Any],
-    lines: tuple[int, int],
+    lines: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """`result.json` of a through study, as the protocol says it."""
+    """`result.json` of a through study, as the protocol says it. `lines` is as `of` has it."""
     numbers = through_numbers(openings)
     return {
         "protocol": PROTOCOL,
@@ -319,5 +320,5 @@ def through_of(
         "versions": dict(versions),
         "friction": {"max_pa": _round(friction, 4)},
         "air": dict(air),
-        "lines": {"count": lines[0], "points": lines[1]},
+        "lines": dict(lines),
     }
