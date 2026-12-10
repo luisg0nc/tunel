@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readAir } from './air'
 import { axesOf, colourOf, createCutStore, cutAttach, cutTools, sliceIndex, sliceOf } from './cut'
+import { skin } from '../test/glb.mjs'
 import { airFile } from './testAir'
 import { shown, throughShown, uiRig } from './testUi'
 
@@ -152,9 +153,22 @@ function toolHost(rig: ReturnType<typeof uiRig>) {
     states.set(id, { ...states.get(id)!, ...change })
     for (const fn of [...(hearing.get(id) ?? [])]) fn(states.get(id)!)
   }
+  /** The window's controls of the item, and each change asked of them. */
+  const controls = { clip: null as { at: number[]; normal: number[] } | null, offsets: {}, hidden: [] as string[] }
+  const clips: Array<{ at: number[]; normal: number[] } | null> = []
   Object.assign(rig.host, {
     scene: {
       three: THREE,
+      controls: {
+        get: () => structuredClone(controls),
+        set: (_item: string, change: { clip?: { at: number[]; normal: number[] } | null }) => {
+          if ('clip' in change) {
+            controls.clip = change.clip ?? null
+            clips.push(controls.clip)
+          }
+        },
+        on: () => () => {}
+      },
       tools: {
         state: (_item: string, id: string) => ({
           get: () => states.get(id)!,
@@ -169,11 +183,11 @@ function toolHost(rig: ReturnType<typeof uiRig>) {
     },
     builds: { ...rig.host.builds, url: (_p: unknown, item: string, number: number, ...inside: string[]) => `molda-project://p1/tunel/builds/${item}/${number}/${inside.join('/')}` }
   })
-  return { set, offers, states, listening: () => [...hearing.values()].reduce((sum, fns) => sum + fns.size, 0) }
+  return { set, offers, states, controls, clips, listening: () => [...hearing.values()].reduce((sum, fns) => sum + fns.size, 0) }
 }
 
-/** The pieces of the tools' layer, with air.bin as the file `fetch` answers. */
-function cutRig(file: Uint8Array | null = airFile(), more: (rig: ReturnType<typeof uiRig>) => void = () => {}) {
+/** The pieces of the tools' layer, with air.bin as the file `fetch` answers, and the wall's `flow.glb` when given. */
+function cutRig(file: Uint8Array | null = airFile(), more: (rig: ReturnType<typeof uiRig>) => void = () => {}, wall: Uint8Array | null = null) {
   const rig = uiRig()
   const tools = toolHost(rig)
   rig.shown = shown(3, { drawn: { ...shown().drawn!, ramp: RAMP } })
@@ -182,11 +196,13 @@ function cutRig(file: Uint8Array | null = airFile(), more: (rig: ReturnType<type
   const fetched: string[] = []
   vi.stubGlobal('fetch', async (url: string) => {
     fetched.push(url)
-    if (file === null) return new Response('no', { status: 404 })
-    return new Response(file.slice().buffer as ArrayBuffer)
+    const answer = url.endsWith('flow.glb') ? wall : file
+    if (answer === null) return new Response('no', { status: 404 })
+    return new Response(answer.slice().buffer as ArrayBuffer)
   })
-  const at = rig.attach(cutAttach(rig.host, store))
-  return { rig, tools, store, fetched, ...at }
+  const attach = cutAttach(rig.host, store)
+  const at = rig.attach(attach)
+  return { rig, tools, store, fetched, attach, ...at }
 }
 
 const planeOf = (group: THREE.Group): THREE.Mesh | undefined => group.children.find((one) => one.name === 'cut') as THREE.Mesh | undefined
@@ -483,5 +499,97 @@ describe('the plane, for air through a part', () => {
     rig.built(4)
     tools.set('cut', { active: true })
     await vi.waitFor(() => expect(fetched).toContain('molda-project://p1/tunel/builds/s1/4/air.bin'))
+  })
+})
+
+describe('the cut through the wall of air through a part', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const through = (rig: ReturnType<typeof uiRig>): void => {
+    rig.shown = throughShown(3, {}, undefined, { ramp: RAMP, legend: { min: 0, max: 60 }, direction: [1, 0, 0], up: [0, 0, 1] })
+  }
+  /** The wall: a cube from 0 to 100 on each axis, as flow.glb has it. */
+  const wall = () => new Uint8Array(skin(['manifold'], { size: 100 }))
+  const outlineOf = (group: THREE.Group): THREE.LineSegments | undefined => group.children.find((one) => one.name === 'cut-wall') as THREE.LineSegments | undefined
+
+  async function on(more: (rig: ReturnType<typeof uiRig>) => void = through, file: Uint8Array | null = wall()) {
+    const made = cutRig(airFile(), more, file)
+    await vi.waitFor(() => expect(made.tools.offers.size).toBe(3))
+    made.tools.set('cut', { active: true })
+    await vi.waitFor(() => expect(planeOf(made.group)).toBeDefined())
+    return made
+  }
+
+  it('cuts the wall away on the side the first view looks from, along the plane, and follows the plane', async () => {
+    const { tools, store } = await on()
+    // Level at half way: the second of two cells from 0 to 100 up, whose middle is 75. What is above is cut away.
+    await vi.waitFor(() => expect(tools.controls.clip).not.toBeNull())
+    expect(tools.controls.clip!.normal).toEqual([0, 0, 1])
+    expect(tools.controls.clip!.at[2]).toBeCloseTo(75, 4)
+    store.set('p1 s1', 0.1)
+    await vi.waitFor(() => expect(tools.controls.clip!.at[2]).toBeCloseTo(25, 4))
+    // Section: the plane across the way the air goes, here x; what is past it, towards +x, goes.
+    tools.set('cut-axis', { choice: 'along' })
+    await vi.waitFor(() => expect(tools.controls.clip!.normal).toEqual([1, 0, 0]))
+    // Lengthwise: across y, and the side towards -y goes.
+    tools.set('cut-axis', { choice: 'across' })
+    await vi.waitFor(() => expect(tools.controls.clip!.normal).toEqual([0, -1, 0]))
+  })
+
+  it('gives the wall back whole when the switch goes off', async () => {
+    const { tools } = await on()
+    await vi.waitFor(() => expect(tools.controls.clip).not.toBeNull())
+    tools.set('cut', { active: false })
+    await vi.waitFor(() => expect(tools.controls.clip).toBeNull())
+  })
+
+  it('never cuts a thing in the wind: the air is round it, and the plane is seen beside it', async () => {
+    const { tools } = await on((rig) => (rig.shown = shown(3, { drawn: { ...shown().drawn!, ramp: RAMP } })))
+    await new Promise((done) => setTimeout(done, 20))
+    expect(tools.clips).toEqual([])
+  })
+
+  it('draws where the plane meets the wall as an outline, in ink, over what is in front', async () => {
+    const { group, fetched } = await on()
+    await vi.waitFor(() => expect(outlineOf(group)).toBeDefined())
+    expect(fetched).toContain('molda-project://p1/tunel/builds/s1/3/flow.glb')
+    const outline = outlineOf(group)!
+    const positions = outline.geometry.getAttribute('position')
+    // The cube's four sides, two triangles each, cut at 75 up.
+    expect(positions.count).toBe(16)
+    for (let i = 0; i < positions.count; i++) expect(positions.getZ(i)).toBeCloseTo(75, 4)
+    expect((outline.material as THREE.LineBasicMaterial).depthTest).toBe(false)
+  })
+
+  it('draws the plane over the wall, so that it is seen in a picture, which has no clip', async () => {
+    const { group } = await on()
+    const material = planeOf(group)!.material as THREE.MeshBasicMaterial
+    expect(material.depthTest).toBe(false)
+  })
+
+  it('draws the plane with no outline for a build whose wall cannot be read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { group } = await on(through, null)
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled())
+    expect(planeOf(group)).toBeDefined()
+    expect(outlineOf(group)).toBeUndefined()
+    warn.mockRestore()
+  })
+
+  it('draws at once in a scene attached later, as a picture\'s is, with what was read for the build', async () => {
+    const { attach, rig, group } = await on()
+    await vi.waitFor(() => expect(outlineOf(group)).toBeDefined())
+    // A picture does not wait for what a layer reads: the plane is there as the layer is attached.
+    const later = rig.attach(attach)
+    expect(planeOf(later.group)).toBeDefined()
+    expect(outlineOf(later.group)).toBeDefined()
+    later.detach()
+  })
+
+  it('leaves the cut of the wall to the window when a scene that draws it goes', async () => {
+    const { tools, detach } = await on()
+    await vi.waitFor(() => expect(tools.controls.clip).not.toBeNull())
+    detach()
+    expect(tools.controls.clip).not.toBeNull()
   })
 })
