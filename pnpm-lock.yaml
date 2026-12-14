@@ -13,8 +13,8 @@ importers:
         version: 4.6.7
     devDependencies:
       '@molda/sdk':
-        specifier: https://github.com/luisg0nc/molda/releases/download/sdk-v1.3.0/molda-sdk-1.3.0.tgz
-        version: https://github.com/luisg0nc/molda/releases/download/sdk-v1.3.0/molda-sdk-1.3.0.tgz(@types/node@26.6.12)(@types/three@0.186.0)(three@0.186.1)(zod@4.6.7)
+        specifier: https://github.com/luisg0nc/molda/releases/download/sdk-v1.4.0/molda-sdk-1.4.0.tgz
+        version: https://github.com/luisg0nc/molda/releases/download/sdk-v1.4.0/molda-sdk-1.4.0.tgz(@types/node@26.6.12)(@types/three@0.186.0)(three@0.186.1)(zod@4.6.7)
       '@types/node':
         specifier: ^26.6.4
         version: 26.6.12
@@ -217,9 +217,9 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@molda/sdk@https://github.com/luisg0nc/molda/releases/download/sdk-v1.3.0/molda-sdk-1.3.0.tgz':
-    resolution: {integrity: sha512-TRJzAO3XIQYBJmMsnxrXWcaLQu1b4DYjY9ex3z5c+tUY0fOgPCKaDF0hk2g6lBKcZFEAHgDIt1vA9WzULfSxRQ==, tarball: https://github.com/luisg0nc/molda/releases/download/sdk-v1.3.0/molda-sdk-1.3.0.tgz}
-    version: 1.3.0
+  '@molda/sdk@https://github.com/luisg0nc/molda/releases/download/sdk-v1.4.0/molda-sdk-1.4.0.tgz':
+    resolution: {integrity: sha512-cUopmNf9ITMgWGZQf7Z5jmEkbvEMa6eKxeOJBDqNIAt0rI2zQk1MtoLApI4Y9zHDVJzKkkBDUJ9La3QgpMx7zg==, tarball: https://github.com/luisg0nc/molda/releases/download/sdk-v1.4.0/molda-sdk-1.4.0.tgz}
+    version: 1.4.0
     hasBin: true
     peerDependencies:
       '@types/node': '>=22'
@@ -976,7 +976,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@molda/sdk@https://github.com/luisg0nc/molda/releases/download/sdk-v1.3.0/molda-sdk-1.3.0.tgz(@types/node@26.6.12)(@types/three@0.186.0)(three@0.186.1)(zod@4.6.7)':
+  '@molda/sdk@https://github.com/luisg0nc/molda/releases/download/sdk-v1.4.0/molda-sdk-1.4.0.tgz(@types/node@26.6.12)(@types/three@0.186.0)(three@0.186.1)(zod@4.6.7)':
     dependencies:
       semver: 7.8.6
       zod: 4.6.7
