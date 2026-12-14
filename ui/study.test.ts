@@ -37,7 +37,7 @@ function studyRig(first = text(FLOW)) {
     host: undefined as unknown as UiHost
   }
   rig.host = {
-    toolkit: { id: 'tunel', version: '0.4.0' },
+    toolkit: { id: 'tunel', version: '0.4.1' },
     call: async (op: string, body: unknown) => {
       // Asked as the call is made, before anything is awaited: whether it is made inside the press.
       rig.calls.push({ op, body, pressed: rig.pressing })
