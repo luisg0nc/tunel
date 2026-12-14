@@ -1,7 +1,7 @@
 {
   "id": "tunel",
   "name": "tunel",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "sdk": "^1.2.0",
   "description": "Flow studies of torno parts in a wind tunnel on this computer: the drag, the lift and the pressure on the skin, solved with OpenFOAM",
   "icon": { "light": "icons/tunel.svg" },
