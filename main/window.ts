@@ -73,7 +73,7 @@ export function told(ctx: TunelCtx, project: ProjectRef, study: string, build: n
   const solved = solvedOf(record)
   const newest = good?.number === record?.number
   const through = solved ? null : throughOf(record)
-  if (record && through) return { drawn: null, through: throughDrawn(record, through, newest), outOfDate: newest ? outOfDateThrough(ctx, project, study) : null }
+  if (record && through) return { drawn: null, through: throughDrawn(record, through, newest), outOfDate: newest ? outOfDateThrough(ctx, project, study, through) : null }
   if (!record || !solved) return { drawn: null, outOfDate: null }
   return {
     drawn: {

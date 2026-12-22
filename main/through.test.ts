@@ -105,7 +105,7 @@ describe('placeOf', () => {
 })
 
 describe('what a through record keeps', () => {
-  const places = OPENINGS.map(placeOf)
+  const places = OPENINGS.map((one) => placeOf(one))
   const record = (data: unknown): BuildRecord => ({ item: 's1', number: 3, status: 'ok', data }) as unknown as BuildRecord
 
   it('is the result less its ramp, the part build and where the openings are, and reads back', () => {

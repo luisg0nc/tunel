@@ -15,7 +15,7 @@ import pytest
 from result_schema import check, check_through
 from shapes import TEE
 from test_solve import StandIn, cubes, solver_dir  # noqa: F401 (fixtures)
-from test_solve_through import ThroughStandIn, body, tee_air  # noqa: F401 (a fixture)
+from test_solve_through import JOINED, ThroughStandIn, body, parts, tee_air  # noqa: F401 (fixtures)
 from tunel_kernel import __main__ as engine
 from tunel_kernel import run, surface
 from tunel_kernel.job import read
@@ -114,9 +114,41 @@ def test_the_through_result_fixture_is_what_a_solve_of_the_job_makes(tmp_path, m
     assert kept["split"] == {"left": 0.52, "right": 0.48} and kept["air"]["p_unit"] == "Pa"
 
 
+def test_the_parts_job_fixture_reads():
+    job = read(FIXTURES / "job.parts.json")
+    assert job.through and [item.id for item in job.items] == ["duct", "pipe"]
+    assert job.items[1].matrix[0, 3] == 200
+    assert [face.item for opening in job.openings for face in opening.faces] == ["duct", "pipe"]
+
+
+def test_the_parts_job_fixture_is_the_readme_s_example():
+    text = README.read_text().split("### Several parts", 1)[1]
+    shown = re.search(r"```json\n(.*?)```", text, re.S).group(1)
+    assert json.loads(shown) == json.loads((FIXTURES / "job.parts.json").read_text())
+
+
+@pytest.mark.real_grid
+def test_the_parts_result_fixture_is_what_a_solve_of_the_job_makes(tmp_path, monkeypatch, solver_dir, parts):
+    parts()
+    monkeypatch.setattr(run, "program", ThroughStandIn(JOINED))
+    monkeypatch.setattr(surface, "gmsh_version", lambda: "4.15.2")
+    raw = json.loads((FIXTURES / "job.parts.json").read_text())
+    raw.update(solver_dir=solver_dir, work_dir=str(tmp_path / "work"))
+    (tmp_path / "job.json").write_text(json.dumps(raw))
+    out = tmp_path / "out"
+    out.mkdir()
+    result = engine.solve(read(tmp_path / "job.json"), out)
+    path = FIXTURES / "result.parts.json"
+    if WRITE:
+        path.write_text(json.dumps(result, indent=2) + "\n")
+    kept = json.loads(path.read_text())
+    check_through(kept, [("in", "inlet"), ("out", "outlet")], meets=[("duct", "pipe")])
+    same_but_seconds(result, kept)
+
+
 @pytest.mark.skipif(WRITE, reason="the fixtures are being written")
 def test_the_fixtures_are_committed_whole():
     assert sorted(p.name for p in FIXTURES.iterdir()) == [
-        "air.tiny.bin", "air.tiny.json", "job.outside.json", "job.through.json", "result.nulls.json", "result.outside.json",
-        "result.through.json",
+        "air.tiny.bin", "air.tiny.json", "job.outside.json", "job.parts.json", "job.through.json", "result.nulls.json",
+        "result.outside.json", "result.parts.json", "result.through.json",
     ]

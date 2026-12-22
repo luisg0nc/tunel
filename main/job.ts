@@ -44,12 +44,29 @@ export function jobOf(flow: OutsideFlow, frames: Record<string, Frame>, steps: R
 /** The 4 x 4 identity, row-major: a through study's one body is in its own frame. */
 export const IDENTITY: Matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
-/** A through study as the engine's `job.json`: the one body's STEP file and the openings with their faces. Pure. */
-export function throughJobOf(flow: ThroughFlow, step: string, openings: JobOpening[], threads: number, run_s: number, work_dir: string): ThroughJob {
+/** What takes a part's millimetres into the first part's frame, as the parts stand. The first's is the identity. */
+export const partMatrix = (frames: Record<string, Frame>, first: string, id: string): Matrix =>
+  id === first ? [...IDENTITY] : intoFirst(frames[first]!, frames[id]!)
+
+/**
+ * A through study as the engine's `job.json`: the STEP file of each part's air body, and the openings with their faces.
+ * `step` is the one part's file, or each part's by id; `frames`, of several parts, where each stands, from which each
+ * other part's matrix into the first's is made. Pure.
+ */
+export function throughJobOf(
+  flow: ThroughFlow,
+  step: string | Record<string, string>,
+  openings: JobOpening[],
+  threads: number,
+  run_s: number,
+  work_dir: string,
+  frames?: Record<string, Frame>
+): ThroughJob {
+  const steps = typeof step === 'string' ? { [flow.items[0]!]: step } : step
   return {
     protocol: 1,
     type: 'through',
-    items: [{ id: flow.items[0]!, step, matrix: [...IDENTITY] }],
+    items: flow.items.map((id, i) => ({ id, step: steps[id]!, matrix: i === 0 || !frames ? [...IDENTITY] : partMatrix(frames, flow.items[0]!, id) })),
     openings,
     air: { ...flow.air },
     mesh: flow.mesh,

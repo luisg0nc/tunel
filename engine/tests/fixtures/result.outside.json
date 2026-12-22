@@ -133,7 +133,7 @@
   "seconds": {
     "surface": 0.2,
     "mesh": 0.0,
-    "solve": 1.1
+    "solve": 1.2
   },
   "versions": {
     "solver": "v2606",
@@ -165,7 +165,30 @@
     "cp_max": 0.499414
   },
   "lines": {
-    "count": 120,
-    "points": 3207
+    "count": 66,
+    "points": 1755,
+    "top_ms": 34.75,
+    "ramp": [
+      {
+        "at": 0.0,
+        "colour": "#1f4fa3"
+      },
+      {
+        "at": 0.4,
+        "colour": "#3d7cc9"
+      },
+      {
+        "at": 0.8,
+        "colour": "#7f898f"
+      },
+      {
+        "at": 0.9,
+        "colour": "#ec8f4e"
+      },
+      {
+        "at": 1.0,
+        "colour": "#c8321e"
+      }
+    ]
   }
 }

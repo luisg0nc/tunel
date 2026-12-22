@@ -1,0 +1,20 @@
+{
+  "protocol": 1,
+  "type": "through",
+  "items": [
+    { "id": "duct", "step": "/work/duct/air.step", "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+    { "id": "pipe", "step": "/work/pipe/air.step", "matrix": [1, 0, 0, 200, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }
+  ],
+  "openings": [
+    { "name": "in", "kind": "inlet", "speed_ms": 6, "flow_m3s": null, "pressure_pa": null,
+      "faces": [{ "ref": "duct/air/F1", "item": "duct", "area": 1600, "centre": [0, 20, 20], "normal": [-1, 0, 0] }] },
+    { "name": "out", "kind": "outlet", "speed_ms": null, "flow_m3s": null, "pressure_pa": 0,
+      "faces": [{ "ref": "pipe/air/F2", "item": "pipe", "area": 1600, "centre": [200, 20, 20], "normal": [1, 0, 0] }] }
+  ],
+  "air": { "density": 1.225, "viscosity": 1.5e-5 },
+  "mesh": "quick",
+  "threads": 8,
+  "run_s": 14100,
+  "solver_dir": null,
+  "work_dir": "/work/cache/tunel/solves"
+}

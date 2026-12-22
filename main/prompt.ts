@@ -6,7 +6,7 @@ import type { ItemInfo, ProjectRef } from '@molda/sdk'
 import type { TunelCtx } from './context'
 import { flowOf } from './kind'
 import { buildsOf, outOfDate, outOfDateThrough, solvedOf, studiesOf, throughOf } from './solved'
-import { figure, flowIn, kmh, liftWords, SETTLED } from './words'
+import { figure, flowIn, kmh, liftWords, meetsWords, SETTLED } from './words'
 
 const MOST_LINES = 5
 
@@ -16,8 +16,8 @@ async function studyLine(ctx: TunelCtx, project: ProjectRef, study: ItemInfo): P
   const through = solved ? null : throughOf(good)
   if (good && through) {
     const { result, parts } = through
-    const old = outOfDateThrough(ctx, project, study.id)
-    const found = `${SETTLED[result.settled].toLowerCase()}, ${figure(result.drop_pa)} Pa lost at ${figure(flowIn(result.openings) * 1000)} l/s, ${result.mesh.name} (#${good.number})`
+    const old = outOfDateThrough(ctx, project, study.id, through)
+    const found = `${SETTLED[result.settled].toLowerCase()}, ${figure(result.drop_pa)} Pa lost at ${figure(flowIn(result.openings) * 1000)} l/s, ${result.mesh.name} (#${good.number})${meetsWords(result)}`
     return `${study.id} (${Object.keys(parts).join(', ')}): ${old === null ? found : `out of date (${old}), was ${found}`}${newest === good ? '' : `; #${newest!.number} failed`}`
   }
   if (!good || !solved) {

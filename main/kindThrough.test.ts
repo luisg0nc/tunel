@@ -74,6 +74,13 @@ describe('a good build of air through a part', () => {
       ['lines', join(out, 'lines.glb')]
     ])
     expect(answer.alternates![0]!.content.legend).toMatchObject({ label: 'Wall shear', unit: 'Pa', max: 3.2 })
+    // Through a part there is no wind: the lines run from still air to the fastest, with no mark and no note.
+    const lines = answer.alternates![1]!.content.legend!
+    expect(lines).toMatchObject({ label: 'Speed', unit: 'm/s', min: 0 })
+    expect(lines.max).toBeGreaterThan(0)
+    expect(lines).not.toHaveProperty('marks')
+    expect(lines).not.toHaveProperty('note')
+    expect(lines.ramp.map((stop) => stop.colour)).toEqual(['#2a4c9c', '#2f8db8', '#3aa98a', '#e2b42c', '#d6452a'])
   })
 
   it("asks torno for the STEP of the one body alone, of the build it was handed, and its faces by the carried refs", async () => {
@@ -229,7 +236,7 @@ describe('reads, creating and describing a through study', () => {
     expect(await kind.reads!(r.study, { project: r.project } as never)).toEqual({ items: ['manifold'], placedWith: 'manifold', onChange: 'build' })
     r.write({ ...THROUGH, mesh: 'normal' })
     expect(await kind.reads!(r.study, { project: r.project } as never)).toMatchObject({ onChange: 'wait' })
-    expect(r.sent).toEqual([])
+    expect(r.sent.filter(([event]) => event === 'moved')).toEqual([])
     expect(r.requested).toEqual([])
   })
 
@@ -240,9 +247,8 @@ describe('reads, creating and describing a through study', () => {
     expect(flow).toMatchObject({ type: 'through', items: ['manifold'], body: 'air', of_build: 12 })
   })
 
-  it('refuses a through study of two parts, and of a part that is not torno', async () => {
+  it('refuses a through study of a part that is not torno', async () => {
     const make = (items: string[]) => Promise.resolve().then(() => kind.create!(r.study, { project: r.project, input: { items, type: 'through' } } as never))
-    await expect(make(['manifold', 'body'])).rejects.toThrow('A through study is of one part.')
     await expect(make(['s1'])).rejects.toThrow('s1 is not a torno part.')
   })
 

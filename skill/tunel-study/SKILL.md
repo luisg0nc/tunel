@@ -5,7 +5,7 @@ description: How to find out with tunel how much drag, lift or downforce one or 
 
 # Flow studies with tunel
 
-A flow study is an item that puts torno parts in a wind tunnel on this computer, or sends air through one part. The
+A flow study is an item that puts torno parts in a wind tunnel on this computer, or sends air through parts. The
 first kind is the air round a thing, an outside study, and it is what most of this page is about. "Flow through a part"
 is the second kind.
 
@@ -51,6 +51,10 @@ wind of 100 km/h along x, a moving road at the lowest point and the quick mesh. 
 | `air` | `density` 0.5 to 2 kg/m3, `viscosity` 1e-6 to 1e-4 m2/s. The defaults are air at 15 degrees |
 | `reference` | the frontal area in mm2 and the length in mm the coefficients are held to. null: tunel measures the area and takes the parts' length along `ahead` |
 | `note` | text, up to 200 characters |
+
+The person can change the wind's speed, yaw and pitch, the ground, the mesh, the air and each opening's value in the
+study's Study panel, without asking you. When they do, the next prompt says they changed `<study>/flow.json` in tunel's
+panel: read the file again before you change it, and keep their values unless they ask otherwise.
 
 ## The wind and the ground
 
@@ -99,6 +103,13 @@ Friction tells you where the skin is dragged most, and the flow lines show where
 Use them to explain a number, not to replace it. The cut shows speed or pressure on a plane through the air, and a cell
 with no air (inside a part, under the ground) is left clear and must not be read as zero.
 
+The flow lines of a study built with tunel 0.2.1 or later are coloured by speed against the wind: grey is the wind's
+speed, blue slower (a wake, a stall), orange and red faster. Of air through a part they run from blue (still) to red
+(fastest), inside a faint wall. A study built before keeps its old lines, all one pale colour: offer to build it again
+if the person wants to read them. Of air through a part, the person's Cut takes away the near half of the wall at the
+plane; your `look` picture keeps the wall whole and draws the plane and its outline over it, so describe the plane, not
+the wall around it.
+
 ## Requirements
 
 When the person states a goal in numbers, put it in the brief as a requirement on the study, with one of these checks.
@@ -125,7 +136,8 @@ like, and prefer to build both on the same mesh.
 
 ## Flow through a part
 
-A through study sends air through the inside of one torno part, such as a duct, a manifold, a pipe or a shroud. It
+A through study sends air through the inside of a torno part, such as a duct, a manifold, a pipe or a shroud, or of up
+to 4 parts the air runs through one after another. It
 answers how much pressure the air loses between the inlets and the outlets, how the flow splits between the outlets,
 and the pressure and speed at each opening. It also draws the pressure on the walls. Say "air through a part" to the
 person, not "type through".
@@ -167,9 +179,9 @@ inlet at 5 m/s on `F1` and one outlet at 0 Pa on `F2`. Change it to the real fac
 
 | Key | What it takes |
 | --- | --- |
-| `items` | exactly one torno part id |
-| `body` | the part's body that is the air, `air` unless the model says otherwise |
-| `of_build` | the build of the part that all the face refs were read from. Leave it out and tunel takes the first build it solves |
+| `items` | 1 to 4 torno part ids, in the order the air meets them (see "Air through several parts") |
+| `body` | the part's body that is the air, `air` unless the model says otherwise. Of several parts, one name for all, or an object with each part's |
+| `of_build` | the build of the part that all the face refs were read from. Leave it out and tunel takes the first build it solves. Of several parts, an object with each part's build, such as `{ "box": 12, "pipe": 4 }` |
 | `inlets`, `outlets` | 1 to 8 each. Each has a `name` (one line, up to 40 characters, not used twice), `faces` (1 to 32 refs, each in one opening only) and exactly one number |
 | `mesh`, `air`, `note` | as for an outside study |
 
@@ -189,7 +201,22 @@ speed over 102, a pressure well over the lowest outlet pressure, or a flow over 
 a speed or a flow at the inlet and a pressure of 0 at the outlets for the usual question, how much is lost. Use a
 pressure at the inlet and at the outlets to ask how much air a given pressure moves.
 
-**A lost face.** All the faces of a study are of one build (`of_build`). When an edit of the part leaves a face with no
+**Air through several parts.** When the air runs from one part into another (a box into a pipe, a pipe into a bend),
+name each part in `items`, in the order the air meets them, up to 4. tunel joins their air bodies as the parts stand in
+the Assembly. Never make a torno part that joins or holds the others to study them together: it copies their shapes,
+falls out of date with them, and is not needed. Make the study with `input` `{ "items": ["box", "pipe"], "type":
+"through" }`; the starter has its inlet on the first part and its outlet on the last.
+
+- An opening can be a face of any of the parts: `pipe/air/@out`. A face where two parts meet is inside the air, and the
+  build fails if an opening names one.
+- The air bodies must meet over a face. Before anything is meshed, tunel fails with the two parts and the gap where they
+  do not touch, or with the volume they share where they overlap by more than 0.5 mm. Look at the Assembly with
+  `mcp__molda__look`, and ask the person before you move a part.
+- The result adds, for each two parts that meet, the flow from the first into the second and the pressure there.
+- The study is out of date when a part has been built since or moved against another. Moving them all together changes
+  nothing.
+
+**A lost face.** All the faces of a study are of one build (`of_build`), one for each part. When an edit of the part leaves a face with no
 like in a newer build, the study fails and says which opening it was on. Look at the part's new build, name the face
 again from what it is now, and set `of_build` to that build, rewriting every face, not only the lost one. With tags this
 does not happen. Ask the person if you can't tell which face is meant.

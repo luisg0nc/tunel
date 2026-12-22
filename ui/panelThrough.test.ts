@@ -35,6 +35,20 @@ describe('the Result panel of air through a part', () => {
     expect(words(el)).not.toContain('Drag')
   })
 
+  it('of several parts, names each and says what crossed where two of them meet', async () => {
+    const rig = uiRig()
+    const meets = [{ a: 'manifold', b: 'pipe', area_mm2: 1963.5, flow_m3s: 0.0118, pressure_pa: 22.4, total_pa: 31.6 }]
+    rig.shown = throughShown(3, {}, { ...KEPT_THROUGH, meets }, { parts: { manifold: 12, pipe: 4 } })
+    const { el } = await mounted(rig)
+    expect(rows(el)).toEqual([
+      'Pressure drop: 58.7 Pa',
+      'Flow in: 11.8 l/s',
+      'Reynolds number: 20000',
+      'Parts: manifold #12, pipe #4',
+      'manifold to pipe: 11.8 l/s, 22.4 Pa (31.6 Pa total)'
+    ])
+  })
+
   it('lists each opening with its flow, speed, pressure and, for an outlet, its share of what leaves', async () => {
     const { el } = await mounted(through())
     expect(table(el)).toEqual([

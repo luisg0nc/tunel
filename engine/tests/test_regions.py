@@ -34,6 +34,23 @@ def test_each_end_of_a_straight_duct_goes_to_its_opening():
     assert len(wall) + 4 == len(body.triangles) and area_of(body, wall) == pytest.approx(4 * 200 * 40)
 
 
+def test_a_face_of_another_part_is_matched_in_that_part_s_own_frame():
+    # The air of two parts joined into an L: the duct along x, and a pipe turned a quarter about z and stood on its end.
+    body = a_body([(i, 0, 0) for i in range(6)] + [(5, j, 0) for j in range(1, 6)])
+    turned = np.array([[0, -1, 0, 240], [1, 0, 0, 40], [0, 0, 1, 0], [0, 0, 0, 1]], dtype=float)
+    inlet = opening("in", "inlet", plane_face("duct/air/F1", body, 0, -1, 0))
+    # The pipe's far end as torno tells it, in the pipe's own millimetres: along its own +x.
+    out_face = Face("pipe/air/F2", 1600, (200, 20, 20), (1, 0, 0), None, "pipe")
+    outlet = Opening("out", "outlet", None, None, 0, (out_face,))
+    sorted_ = regions.sort(body, (inlet, outlet), {"duct": np.eye(4), "pipe": turned})
+    assert area_of(body, sorted_["out"]) == pytest.approx(1600)
+    assert body.points[body.triangles[sorted_["out"]]][..., 1] == pytest.approx(0.24)
+    # Taken in the first part's frame, the same numbers match nothing.
+    with pytest.raises(EngineError) as error:
+        regions.sort(body, (inlet, outlet))
+    assert error.value.code == "openings" and "pipe/air/F2" in error.value.message
+
+
 def test_the_three_ends_of_a_tee_go_to_their_openings():
     body = a_body(TEE)
     inlet = opening("in", "inlet", plane_face("tee/air/F1", body, 0, -1, 0))

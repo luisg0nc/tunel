@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerPrompt } from './prompt'
 import { solvedRig, type SolvedRig } from './testSolved'
-import { THROUGH } from './testTorno'
+import { PARTS, THROUGH } from './testTorno'
 import { registerTools } from './tools/index'
 
 let r: SolvedRig
@@ -82,6 +82,25 @@ describe('result, of air through a part', () => {
     const { text } = await r.tool('result', { study: 's1' })
     expect(text).toContain('It is out of date: manifold built since.')
     expect(text).toContain('A quick mesh is for comparing one study with another, not for a final number.')
+  })
+})
+
+describe('a study through several parts, in words', () => {
+  beforeEach(() => r.write({ ...PARTS, mesh: 'normal' }))
+
+  it('says each part solved, and what crossed where two of them meet', async () => {
+    await r.build()
+    const { text } = await r.tool('result', { study: 's1' })
+    expect(text.split('\n')[0]).toBe('s1 #1 solved manifold #12, pipe #4.')
+    expect(text).toContain('Where two parts meet: the flow from the first into the second, and the pressures averaged over the faces they share.')
+    expect(text).toContain('Where manifold meets pipe: 0.6 l/s from manifold into pipe, static 30 Pa, total 35 Pa, over 100 mm2.')
+  })
+
+  it('says it is out of date when a part moved against another', async () => {
+    await r.build()
+    r.frames.pipe = { position: [210, 0, 0], rotation: [0, 0, 0] }
+    expect((await r.tool('result', { study: 's1' })).text).toContain('It is out of date: an item moved.')
+    expect(await prompt()).toBe('s1 (manifold, pipe): out of date (an item moved), was settled, 38 Pa lost at 0.6 l/s, normal (#1); where manifold meets pipe 0.6 l/s, total 35 Pa')
   })
 })
 

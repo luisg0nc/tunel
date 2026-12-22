@@ -64,11 +64,16 @@ to judge.
 Make a flow study of a torno part that is a few tens of centimetres long, on `quick`, and let it solve. Then look:
 
 - **The Result panel's View switches.** Pressure, Friction and Lines each change what is drawn on the part, and each
-  has a legend that fits the colours. Friction runs from 0 to the legend's top, and the Lines view shows the part in
-  grey with the flow lines coloured by speed.
+  has a legend that fits the colours. Friction runs from 0 to the legend's top. The Lines view shows the part shaded in
+  grey with its edges, and the flow lines coloured by speed against the wind: the legend marks the wind's speed, in
+  grey, with blue under it and orange to red over it. Most lines run along the part and into its wake, they fade away
+  from it, and the part hides the lines behind it. Of a through study the wall is faint, with its edges, and the lines
+  inside it read clearly in both themes.
 - **The Cut plane.** The three planes (Section, Lengthwise, Level) are coloured as the legend says, speed against the
   speed's legend and pressure against the pressure's. A cell that has no air (inside a part, under the ground) is
-  clear, not a colour.
+  clear, not a colour. Of a through study the wall is cut at the plane: its near half goes, a dark outline marks where
+  the wall meets the plane, and switching the Cut off brings the whole wall back. Ask Claude for a `look` of the study
+  with the Cut on: its picture keeps the wall whole and draws the plane and its outline over it.
 - **The probe.** Moving the pointer over the part reads the pressure coefficient and the wall shear of the point under
   it, and the numbers change smoothly. For a through study the first number is a pressure in Pa and there is no
   coefficient.

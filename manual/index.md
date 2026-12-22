@@ -11,7 +11,8 @@ It adds one kind of item, the flow study. A study names one or more torno parts.
 and the parts stand where they do in the Assembly.
 
 A study is of one of two kinds. An outside study is the air round the parts. A study of air through a part sends air
-through the inside of one part, such as a duct or a manifold, and says how much pressure it loses. Either is steady, at
+through the inside of a part, such as a duct or a manifold, or of a few parts one after another, and says how much
+pressure it loses. Either is steady, at
 speeds the air can be taken as incompressible. tunel does not model wheels that turn, fans or heat.
 
 ## What it needs
@@ -88,8 +89,8 @@ body first, in torno.
 5. Open the study. The body is coloured by the pressure coefficient, with a legend, and an arrow shows the wind ahead of
    it. A faint grid marks the ground. An arrow at the centre of the force on each part points along that force, and the
    longest is the strongest. Read the Result panel. "Seeing the air" says what else the page can show.
-6. A quick study is for comparing. When you have the shape you want, ask Claude to set `"mesh": "normal"` and build
-   again, and then use that number. See "How far to trust a quick study" for how far apart the two can be.
+6. A quick study is for comparing. When you have the shape you want, choose the normal mesh in the Study panel and
+   press Apply, or ask Claude to, and then use that number. See "How far to trust a quick study" for how far apart the two can be.
 
 ## A worked duct: air through a manifold
 
@@ -122,7 +123,8 @@ model (`in`, `out_left` and `out_right`) so that a rebuild never loses them.
    }
    ```
 
-   - `items` is exactly one torno part. `body` is the part's body that is the air.
+   - `items` is the torno part, or up to 4 parts whose air runs from one into the next (see "Two parts, one air"
+     below). `body` is the part's body that is the air.
    - Each opening has a name and its faces, as a face number (`manifold/air/F4`) or a tag (`manifold/air/@in`). A face
      is in one opening only. An inlet may have up to 32 faces.
    - Each opening gives one number. An inlet gives `speed_ms` (the speed of the air coming in, at most 102), or
@@ -155,8 +157,39 @@ The panel also says how far to trust the result:
 - Where air comes back in at an outlet, see "Short outlets".
 
 The Cut and the probe work as they do outside, but the pressure is in pascals, gauge, and there is no pressure
-coefficient. A study of air through a part is out of date only when its part has been built since. Moving the part
+coefficient. The Cut also cuts the part's wall, so you can see the plane inside it (see "Seeing the air"). A study of air through a part is out of date only when its part has been built since. Moving the part
 changes nothing.
+
+### Two parts, one air
+
+Air often runs through more than one part: a box, then a pipe. Name both in `items`, in the order the air meets them,
+and tunel joins their air bodies as the parts stand in the Assembly. You need no part that holds the two together.
+
+```json
+{
+  "format": 1,
+  "type": "through",
+  "items": ["box", "pipe"],
+  "body": "air",
+  "of_build": { "box": 12, "pipe": 4 },
+  "inlets": [{ "name": "in", "faces": ["box/air/@in"], "speed_ms": 6 }],
+  "outlets": [{ "name": "out", "faces": ["pipe/air/@out"], "pressure_pa": 0 }],
+  "mesh": "quick"
+}
+```
+
+- Up to 4 parts. Each needs an air body. `body` is one name for all of them, or one for each part where they differ:
+  `{ "box": "air", "pipe": "bore" }`.
+- `of_build` names the build of each part its faces were read from. A part you leave out takes the first build that is
+  solved.
+- An opening can be a face of any of the parts. A face where two parts meet is inside the air, so it can be no opening.
+- The air bodies must meet over a face. A gap, or parts that touch only at an edge, fails before anything is meshed and
+  says which two and how far apart they are. They may overlap by a sliver of up to 0.5 mm. More than that fails too, with
+  the volume they share. Move a part in the Assembly and save again.
+- The study is out of date when either part has been built since, or when one has moved against the other. Moving both
+  together changes nothing.
+- The skin you see is the joined air. The Result panel adds a row for each place two parts meet: the flow from the first
+  into the second, and the pressure there.
 
 ## Seeing the air
 
@@ -168,8 +201,17 @@ The study's page can show three contents. You pick one with the View buttons und
 - Pressure is the default: the skin coloured by the pressure coefficient.
 - Friction colours the skin by the wall shear stress, in pascals. The top of the legend is the 99th percentile, and
   anything above it takes the last colour.
-- Flow lines draws up to 120 lines of air through the box round the parts, coloured by speed. The skin is grey.
-  A line stops where it leaves the box, runs into a part or the ground, or where the air has nearly stopped.
+- Flow lines draws up to 120 lines of air round the parts. Most start just off the skin, so they follow the body and
+  run into its wake. They are coloured by speed against the wind: grey is the wind's speed (marked "wind" on the
+  legend), blue is slower and orange to red is faster. A line fades as it gets further from the parts, and the parts
+  are drawn in a shaded grey with their edges, so a line behind them is hidden. A line stops where it runs into a
+  part or the ground, where the air has nearly stopped, or a little way out from the parts: 0.4 of their length
+  ahead, one length behind and about a third of a length to the sides, above and below.
+- Of air through a part, Flow lines draws the wall faintly, with its edges, so the lines inside it show. They are
+  coloured from still air (blue) to the fastest (red).
+
+A study built with tunel 0.2.0 keeps the flow lines it was built with: pale lines over a flat grey body. Rebuild it to
+see them as above.
 
 **Reading a value.** Hold the pointer over the skin, on the pressure or the friction content, and a line by the pointer
 says "Cp -0.42, -196 Pa, shear 1.3 Pa": the pressure coefficient, the pressure in pascals (gauge, so 0 is the air far
@@ -182,12 +224,17 @@ lies and what it shows.
 | Choice | Options |
 | --- | --- |
 | Plane | Section, Lengthwise or Level. Section is a cross-section: a plane across the way the thing travels. Lengthwise is a plane along the way, from the front to the back and up. Level is a plane parallel to the ground. |
-| Shows | Speed or pressure. Speed uses the flow lines' scale and pressure uses the pressure legend's. |
+| Shows | Speed or pressure. Speed runs from still air, in the pressure legend's first colour, to the fastest air, in its last. Pressure uses the pressure legend's scale. |
 
 Drag the plane in the view to move it, or use the field on the switch's card. It stops at the middle of a cell of the
 air's grid, so each cell is one block of colour. Cells inside a part or under the ground have no air and are left clear.
 Cut shows on all three contents. It is offered only for a study with the new files, and your place is kept until you
 close MOLDA.
+
+Of air through a part the air is inside the wall, so the Cut cuts the wall too: the half of the part nearer to where
+the view first looks from is taken away at the plane, and a dark outline marks where the wall meets it. The plane's
+colours are drawn over what is left of the wall. Switch the Cut off and the whole part comes back. A picture Claude
+takes of the study does not cut the wall, but draws the plane and its outline over it.
 
 ## Requirements
 
@@ -263,6 +310,32 @@ air through a part too.
 A lift below zero is a downforce, and the panel says "downforce". With a pitch the drag is along the air and the lift along up, so the two are not at right angles. The panel also says how far to trust the result: the
 mesh, how close the solve came, and for a quick mesh that it is good for comparing and not for a final number. When a
 part has been built again or moved since, it says "Out of date" and offers "Build again".
+
+## The Study panel
+
+The Study panel changes a study without asking Claude. It shows the values of `flow.json` as the file has them now:
+
+- Round a part: the wind speed in m/s (with km/h beside it), the mesh and the ground. Under "More": the yaw, the pitch,
+  the air's density and its viscosity.
+- Through a part: the value each inlet and outlet gives, as a speed, a flow or a pressure, as the file has it. Then the
+  mesh, and the air under "More".
+
+Change a value and nothing is saved yet. A line says what will change, such as "wind 27.8 to 20 m/s; mesh quick to
+normal", and how long the build after it takes. A changed field has a yellow dot and says what the file has. Press
+Apply to save the file, and the study builds again. Reset puts the fields back. Enter in a field doesn't apply.
+
+Apply is off while a value is not valid. The reason is under the field, in the words tunel uses when it reads the file.
+
+MOLDA saves the file for you, and only the values you changed. The rest of the file stays as it was written, with its
+note and its order. MOLDA won't save while Claude is working, while a build of the study runs (cancel it first) or while
+tunel is switched off, and the panel says why. If the file changed since the panel read it, nothing is saved and the
+panel shows the file as it is now. Your changes that still differ stay. When Claude or an editor changes the file, the
+panel shows the new values.
+
+The parts, the faces, the way ahead and the reference are not changed here. Ask Claude for those. The next time you
+write to Claude, it is told that you changed the file, and it reads it again.
+
+Changing values here needs MOLDA 1.3. An older MOLDA shows them without fields.
 
 ## How to read a result
 

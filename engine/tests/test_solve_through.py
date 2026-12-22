@@ -11,13 +11,14 @@ import pytest
 
 import air_file
 from case_dict import parse
-from conftest import a_through_job
+from conftest import a_parts_job, a_through_job
 from result_schema import check_through
 from shapes import STRAIGHT, TEE, a_body, plane_face, voxels_mm
 from test_logs import solving
 from test_solve import StandIn, cases_in, solver_dir  # noqa: F401 (a fixture)
 from tunel_kernel import __main__ as engine
-from tunel_kernel import glb, run, surface
+from tunel_kernel import case as case_module
+from tunel_kernel import glb, join, run, surface
 from tunel_kernel.events import EngineError
 from tunel_kernel.job import read
 
@@ -126,6 +127,20 @@ class ThroughStandIn(StandIn):
             (folder / "surfaceFieldValue.dat").write_text(
                 head + "".join(f"{n}\t{static[p] / DENSITY:.8g}\t{total[p] * (w if p in inlets else 1) / DENSITY:.8g}\n" for n, w in rows)
             )
+        # Where two parts meet: all the air crosses, at half the drop.
+        for name, f in functions.items():
+            if not name.startswith("meet_flow_"):
+                continue
+            k = name.removeprefix("meet_flow_")
+            assert f["regionType"] == "sampledSurface" and f["sampledSurfaceDict"]["type"] == "meshedSurface"
+            assert (case / "constant" / "triSurface" / f["sampledSurfaceDict"]["surface"]).is_file()
+            head = f"# Region type : sampledSurface meet_{k}\n# Faces       : 2\n# Time        \t"
+            for folder, columns, row in (
+                (f"meet_flow_{k}", "areaNormalIntegrate(U)", lambda w: f"{self.inflow * w:.8g}"),
+                (f"meet_pressure_{k}", "areaAverage(p)\tareaAverage(pTotal)", lambda w: f"{self.drop / 2 / DENSITY:.8g}\t{(self.drop / 2 + 4) / DENSITY:.8g}"),
+            ):
+                (post / folder / "0").mkdir(parents=True)
+                (post / folder / "0" / "surfaceFieldValue.dat").write_text(head + columns + "\n" + "".join(f"{n}\t{row(w)}\n" for n, w in rows))
         if self.yplus:
             (post / "yPlus" / "0").mkdir(parents=True)
             (post / "yPlus" / "0" / "yPlus.dat").write_text(f"# y+ ()\n# Time\tpatch\tmin\tmax\taverage\n{last}\tair_wall\t2\t40\t11\n")
@@ -333,3 +348,102 @@ def test_a_mesh_that_kept_faces_of_the_block_is_a_mesh_failure(tmp_path, write_j
     assert (error.value.code, error.value.at) == ("mesh", "mesh")
     assert error.value.message == "The mesh kept the air outside the body, not the air inside it."
     assert "potentialFoam" not in ran.ran and cases_in(job) == []
+
+
+# Several parts -----------------------------------------------------------------------------------------------------------
+
+#: The duct and the pipe of `a_parts_job` joined: 400 mm along x.
+JOINED = [(i, 0, 0) for i in range(10)]
+
+
+@pytest.fixture
+def parts(monkeypatch):
+    """The two parts' surfaces as `surface.of` places them, and their join, made of cubes: what `join.join` was handed
+    is kept. `refuse` is an error the join raises instead."""
+    handed = []
+
+    def place(refuse=None):
+        def made(job, work, log, limit_s):
+            return tuple(
+                surface.made(item.id, voxels_mm(STRAIGHT)[0] + item.matrix[:3, 3], *voxels_mm(STRAIGHT)[1:2], np.eye(4), faces=voxels_mm(STRAIGHT)[2])
+                for item in job.items
+            )
+
+        def joined(job, surfaces, work, log, limit_s):
+            handed.append([(s.id, float(s.box[0][0] * 1000)) for s in surfaces])
+            if refuse is not None:
+                raise refuse
+            square = np.array([[200, 0, 0], [200, 40, 0], [200, 40, 40], [200, 0, 40]]) / 1000
+            meet = join.Meet("duct", "pipe", square, np.array([[0, 2, 1], [0, 3, 2]]), 1600.0)
+            return join.Joined(a_body(JOINED, "duct"), (meet,))
+
+        monkeypatch.setattr(surface, "of", made)
+        monkeypatch.setattr(join, "join", joined)
+        return handed
+
+    return place
+
+
+def test_two_parts_solve_as_one_air_and_say_what_crosses_where_they_meet(tmp_path, write_job, solver_dir, monkeypatch, parts):
+    handed = parts()
+    ran = stand_in(monkeypatch, JOINED)
+    written = {}
+    real_write = case_module.write
+
+    def write(job, surfaces, solver, work, **options):
+        made = real_write(job, surfaces, solver, work, **options)
+        written["stl"] = stl_solids(work / "constant" / "triSurface" / "meet_0.stl")
+        written["air"] = stl_solids(work / "constant" / "triSurface" / "air.stl")
+        return made
+
+    monkeypatch.setattr(case_module, "write", write)
+    job, out = a_solve(tmp_path, write_job, solver_dir, a_parts_job())
+    result = engine.solve(job, out)
+
+    check_through(result, [("in", "inlet"), ("out", "outlet")], meets=[("duct", "pipe")])
+    assert handed == [[("duct", 0.0), ("pipe", 200.0)]]
+    assert ran.ran[-1] == "simpleFoam" and cases_in(job) == []
+    (meet,) = result["meets"]
+    assert meet == {"a": "duct", "b": "pipe", "area_mm2": 1600, "flow_m3s": pytest.approx(0.0096, rel=1e-3),
+                    "pressure_pa": pytest.approx(58.7 / 2, rel=1e-3), "total_pa": pytest.approx(58.7 / 2 + 4, rel=1e-3)}
+    assert result["drop_pa"] == pytest.approx(58.7, rel=1e-3)
+    # The pipe's far end, told in its own frame at x = 200 mm, is the joined air's end at x = 400 mm.
+    (outlet,) = [corners for name, corners in written["air"].items() if name not in ("wall",) and corners[..., 0].min() > 0]
+    assert outlet[..., 0] == pytest.approx(0.4)
+    assert written["stl"]["meet_0"][..., 0] == pytest.approx(0.2)
+    document, _ = glb.read_glb(out / "flow.glb")
+    assert [node["name"] for node in document["nodes"]] == ["duct"]
+
+
+def test_a_one_part_result_says_nothing_of_meets(tmp_path, write_job, solver_dir, monkeypatch, body):
+    body(STRAIGHT)
+    stand_in(monkeypatch, STRAIGHT)
+    job, out = a_solve(tmp_path, write_job, solver_dir, a_through_job())
+    assert "meets" not in engine.solve(job, out)
+
+
+def test_an_opening_where_two_parts_meet_fails_before_any_program_runs(tmp_path, write_job, solver_dir, monkeypatch, parts):
+    parts()
+    ran = stand_in(monkeypatch, JOINED)
+    raw = a_parts_job()
+    # The duct's own far end, where the pipe begins.
+    raw["openings"][1]["faces"] = [{"ref": "duct/air/F2", "item": "duct", "area": 1600, "centre": [200, 20, 20], "normal": [1, 0, 0]}]
+    job, out = a_solve(tmp_path, write_job, solver_dir, raw)
+    with pytest.raises(EngineError) as error:
+        engine.solve(job, out)
+    assert (error.value.code, error.value.at) == ("openings", "surface")
+    assert error.value.message == (
+        'The outlet "out" names duct/air/F2, which lies where duct meets pipe, inside the joined air: it can be no opening. '
+        "Name a face on the outside of the air."
+    )
+    assert ran.ran == [] and cases_in(job) == []
+
+
+def test_parts_that_cannot_be_joined_fail_before_any_program_runs(tmp_path, write_job, solver_dir, monkeypatch, parts):
+    parts(refuse=EngineError("apart", "duct and pipe do not touch: their air is 3 mm apart.", "surface"))
+    ran = stand_in(monkeypatch, JOINED)
+    job, out = a_solve(tmp_path, write_job, solver_dir, a_parts_job())
+    with pytest.raises(EngineError) as error:
+        engine.solve(job, out)
+    assert (error.value.code, error.value.at) == ("apart", "surface")
+    assert ran.ran == [] and cases_in(job) == []

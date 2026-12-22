@@ -314,7 +314,13 @@ function mount(host: UiHost, el: HTMLElement, ctx: ViewContext): () => void {
       ['Pressure drop', `${figure(result.drop_pa)} Pa`, Boolean(dropAgainst)],
       ['Flow in', `${figure(flow)} l/s`, Boolean(other && figure(other.flow_l_s) !== figure(flow))],
       ['Reynolds number', figure(result.reynolds), false],
-      ['Part', Object.entries(drawn.parts).map(([id, build]) => `${id} #${build}`).join(', '), false]
+      [Object.keys(drawn.parts).length > 1 ? 'Parts' : 'Part', Object.entries(drawn.parts).map(([id, build]) => `${id} #${build}`).join(', '), false],
+      // Where two parts meet: the air that crosses from the first into the second, and its pressure there.
+      ...(result.meets ?? []).map((one): [string, string, boolean] => [
+        `${one.a} to ${one.b}`,
+        `${figure(one.flow_m3s * 1000)} l/s, ${figure(one.pressure_pa)} Pa (${figure(one.total_pa)} Pa total)`,
+        false
+      ])
     ]
     for (const [name, value, differs] of lines) list.append(make('dt', name), make('dd', value, differs ? 'tunel-differs' : ''))
     body.replaceChildren(

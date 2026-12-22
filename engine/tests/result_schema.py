@@ -5,6 +5,7 @@ and `mesh.yplus` (the solver wrote no y+).
 """
 
 import math
+import re
 
 FORCE_KEYS = {"drag_n", "lift_n", "side_n", "cd", "cl", "cs", "force_n", "moment_nm", "centre_mm"}
 
@@ -90,24 +91,52 @@ def check(result, item_ids):
     for key in ("speed_max_ms", "cp_min", "cp_max"):
         _number(air[key], f"air.{key}")
     assert air["speed_max_ms"] > 0 and air["cp_min"] < air["cp_max"]
-    _keys(result["lines"], {"count", "points"}, "lines")
+    _lines(result["lines"])
+
+
+def _lines(lines):
+    """`lines`: what `lines.glb` draws, and the ramp its lines are coloured by from 0 m/s to `top_ms`, as a legend takes
+    one: 2 to 16 stops, from 0 to 1, each above the one before, in #rrggbb."""
+    _keys(lines, {"count", "points", "top_ms", "ramp"}, "lines")
     for key in ("count", "points"):
-        value = result["lines"][key]
+        value = lines[key]
         assert isinstance(value, int) and not isinstance(value, bool) and value >= 0, f"lines.{key}"
+    _number(lines["top_ms"], "lines.top_ms")
+    assert lines["top_ms"] > 0, "lines.top_ms"
+    ramp = lines["ramp"]
+    assert isinstance(ramp, list) and 2 <= len(ramp) <= 16, "lines.ramp"
+    for i, stop in enumerate(ramp):
+        _keys(stop, {"at", "colour"}, f"lines.ramp[{i}]")
+        _number(stop["at"], f"lines.ramp[{i}].at")
+        assert re.fullmatch(r"#[0-9a-f]{6}", stop["colour"]), f"lines.ramp[{i}].colour"
+    places = [stop["at"] for stop in ramp]
+    assert places[0] == 0 and places[-1] == 1 and all(a < b for a, b in zip(places, places[1:])), "lines.ramp"
 
 
 OPENING_KEYS = {"name", "kind", "area_mm2", "flow_m3s", "speed_ms", "pressure_pa", "total_pa", "back_share"}
 
 
-def check_through(result, openings):
+MEET_KEYS = {"a", "b", "area_mm2", "flow_m3s", "pressure_pa", "total_pa"}
+
+
+def check_through(result, openings, meets=None):
     """A through study's result, `openings` being the (name, kind) of each, in the job's order. The same three keys may
-    be null: none of a through result's own may."""
+    be null: none of a through result's own may. Of several parts, `meets` is the (a, b) of each two that meet, and the
+    result says each; of one part it has no `meets`."""
     _keys(
         result,
         {"protocol", "type", "settled", "residuals", "drop_moved", "iterations", "mesh", "openings", "drop_pa", "split",
-         "pressure", "speed_max_ms", "reynolds", "ramp", "seconds", "versions", "friction", "air", "lines"},
+         "pressure", "speed_max_ms", "reynolds", "ramp", "seconds", "versions", "friction", "air", "lines"}
+        | ({"meets"} if meets is not None else set()),
         "result",
     )
+    if meets is not None:
+        assert [(m["a"], m["b"]) for m in result["meets"]] == list(meets)
+        for i, meet in enumerate(result["meets"]):
+            _keys(meet, MEET_KEYS, f"meets[{i}]")
+            for key in MEET_KEYS - {"a", "b"}:
+                _number(meet[key], f"meets[{i}].{key}")
+            assert meet["area_mm2"] > 0
     assert result["protocol"] == 1 and result["type"] == "through"
     assert result["settled"] in ("settled", "nearly", "not settled")
     _keys(result["residuals"], {"p", "U", "k", "omega"}, "residuals")
@@ -146,4 +175,4 @@ def check_through(result, openings):
     assert air["p_unit"] == "Pa"
     assert all(isinstance(n, int) and 1 <= n <= 160 for n in air["n"]), "air.n"
     assert air["speed_max_ms"] > 0 and air["cp_min"] < air["cp_max"]
-    _keys(result["lines"], {"count", "points"}, "lines")
+    _lines(result["lines"])

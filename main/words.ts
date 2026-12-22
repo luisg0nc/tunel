@@ -2,7 +2,7 @@
 
 import type { Vec3 } from '@molda/sdk'
 import type { Stand } from './frames'
-import type { Forces, OpeningResult, Result, Settled, ThroughResult } from './protocol'
+import type { Forces, MeetResult, OpeningResult, Result, Settled, ThroughResult } from './protocol'
 
 /** Three significant figures, with no trailing zeros. */
 export const figure = (n: number): string => String(Number(n.toPrecision(3)) + 0)
@@ -146,6 +146,16 @@ export function openingWords(one: OpeningResult, split: Record<string, number>):
   const share = one.kind === 'outlet' && Object.hasOwn(split, one.name) ? `, ${figure(split[one.name]! * 100)} percent of what leaves` : ''
   return `${one.name} (${one.kind}): ${figure(one.flow_m3s * 1000)} l/s at ${figure(one.speed_ms)} m/s, static ${figure(one.pressure_pa)} Pa, total ${figure(one.total_pa)} Pa${share}, air back over ${figure(one.back_share * 100)} percent of it`
 }
+
+/** "Where manifold meets pipe: 0.6 l/s from manifold into pipe, static 30 Pa, total 35 Pa, over 100 mm2." */
+export function meetWords(meet: MeetResult): string {
+  const way = meet.flow_m3s < 0 ? `from ${meet.b} into ${meet.a}` : `from ${meet.a} into ${meet.b}`
+  return `Where ${meet.a} meets ${meet.b}: ${figure(Math.abs(meet.flow_m3s) * 1000)} l/s ${way}, static ${figure(meet.pressure_pa)} Pa, total ${figure(meet.total_pa)} Pa, over ${figure(meet.area_mm2)} mm2.`
+}
+
+/** What crossed where parts meet, for a line of the prompt: "; where manifold meets pipe 0.6 l/s, total 35 Pa", or nothing. */
+export const meetsWords = ({ meets }: Pick<ThroughResult, 'meets'>): string =>
+  (meets ?? []).map((one) => `; where ${one.a} meets ${one.b} ${figure(one.flow_m3s * 1000)} l/s, total ${figure(one.total_pa)} Pa`).join('')
 
 /** How many of each, as "1 inlet, 2 outlets". */
 export function countWords(openings: Array<Pick<OpeningResult, 'kind'>>): string {

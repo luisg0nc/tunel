@@ -42,7 +42,9 @@ describe('readFlow, through', () => {
       type: 'through',
       items: ['manifold'],
       body: 'air',
+      bodies: { manifold: 'air' },
       of_build: 12,
+      builds: { manifold: 12 },
       inlets: [{ name: 'in', faces: ['manifold/air/F1'], speed_ms: 6, flow_m3s: null, pressure_pa: null }],
       outlets: [
         { name: 'left', faces: ['manifold/air/F4'], speed_ms: null, flow_m3s: null, pressure_pa: 0 },
@@ -76,11 +78,61 @@ describe('readFlow, through', () => {
     expect(readFlow(EXAMPLE).problems).toEqual([])
   })
 
+  describe('of several parts', () => {
+    const PARTS = {
+      format: 1, type: 'through', items: ['duct', 'pipe'], body: 'air', of_build: { duct: 12, pipe: 4 },
+      inlets: [{ name: 'in', faces: ['duct/air/F1'], speed_ms: 6 }],
+      outlets: [{ name: 'out', faces: ['pipe/air/F2'], pressure_pa: 0 }]
+    }
+    const parts = (over: Record<string, unknown>): string => JSON.stringify({ ...PARTS, ...over })
+
+    it('reads faces of any part, one body named for all, and the build of each', () => {
+      const { flow, problems } = readFlow(parts({}))
+      expect(problems).toEqual([])
+      expect(flow).toMatchObject({
+        items: ['duct', 'pipe'], body: 'air', bodies: { duct: 'air', pipe: 'air' }, of_build: 12, builds: { duct: 12, pipe: 4 },
+        inlets: [{ faces: ['duct/air/F1'] }], outlets: [{ faces: ['pipe/air/F2'] }]
+      })
+    })
+
+    it("takes each part's body where they differ, and holds each face to its part's", () => {
+      const flow = through(parts({ body: { duct: 'air', pipe: 'bore' }, outlets: [{ name: 'out', faces: ['pipe/bore/F2'], pressure_pa: 0 }] }))
+      expect(flow.bodies).toEqual({ duct: 'air', pipe: 'bore' })
+      expect(flow.body).toBe('air')
+      one(parts({ body: { duct: 'air', pipe: 'bore' } }), 'pipe/air/F2 is not of bore, the body of pipe')
+    })
+
+    it('refuses a body that leaves a part out, names one that is not a part, or is no name', () => {
+      one(parts({ body: { duct: 'air' } }), 'body must name the body of each part: pipe has none.')
+      one(parts({ body: { duct: 'air', pipe: 'air', hose: 'air' } }), 'body names hose, which is not in items.')
+      one(parts({ body: { duct: 'air', pipe: 7 } }), 'body.pipe')
+    })
+
+    it('refuses a face of an item that is not one of the parts', () => {
+      one(parts({ outlets: [{ name: 'out', faces: ['hose/air/F2'], pressure_pa: 0 }] }), '"hose/air/F2" is no face of duct or pipe')
+    })
+
+    it('refuses one of_build number for several parts, and warns of each part with no build named', () => {
+      one(parts({ of_build: 12 }), 'of_build must name the build of each part, such as {"duct": 12, "pipe": 4}')
+      one(parts({ of_build: { duct: 12, hose: 3 } }), 'of_build names hose, which is not in items.')
+      one(parts({ of_build: { duct: 0 } }), 'of_build.duct must be a whole number of at least 1.')
+      const { flow, problems } = readFlow(parts({ of_build: { duct: 12 } }))
+      expect((flow as ThroughFlow).builds).toEqual({ duct: 12, pipe: null })
+      expect(problems).toEqual([{ code: 'study', severity: 'warning', message: 'flow.json: no of_build for pipe: tunel took the build of pipe it first solves as the build its faces are of.' }])
+    })
+
+    it('refuses an of_build object for one part only where it names another item', () => {
+      expect(through(text({ of_build: { manifold: 12 } })).of_build).toBe(12)
+      one(text({ of_build: { duct: 12 } }), 'of_build names duct, which is not in items.')
+    })
+  })
+
   describe('each limit breached is one problem that names the key', () => {
-    it('items: exactly one', () => {
+    it('items: 1 to 4 parts, each once', () => {
       one(text({ items: [] }), 'items')
-      one(text({ items: ['manifold', 'other'] }), 'items')
+      one(text({ items: ['manifold', 'a', 'b', 'c', 'd'] }), 'items must be a list of 1 to 4 item ids')
       one(text({ items: 'manifold' }), 'items')
+      one(text({ items: ['manifold', 'manifold'] }), 'listed twice')
     })
 
     it('body: a name of a part of the item, which the faces are of', () => {
