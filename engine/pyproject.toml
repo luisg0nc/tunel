@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
     # The `gmsh` program, from its wheel. It runs as a program of its own: nothing here imports it.
-    "gmsh==4.15.2",
+    "gmsh==5.0.0",
     "numpy>=2",
 ]
 
